@@ -36,6 +36,11 @@ guesswork.
   `deepseek-chat` (which DeepSeek has withdrawn) and Claude Sonnet 5. A
   model you picked yourself is not touched.
 
+- **An empty model box says which model it means.** In **AI providers &
+  keys**, a QuickTrans engine whose model box is blank now shows its default
+  in grey – "default: gemini-3.8-flash" – as the **AI menu actions use:**
+  box already did.
+
 ### Fixed
 
 - **An error message can no longer be inserted.** After a failed request,

@@ -333,8 +333,12 @@ PR_OnAIProvider() {
 ; CB_SETCUEBANNER is 0x1703.
 PR_ShowDefault() {
     global PR_AIModel
-    d := AI_Providers()[PR_AIChosen()]["default_model"]
-    try SendMessage(0x1703, 0, StrPtr(d = "" ? "" : "default: " d), PR_AIModel)
+    PR_DefaultCue(PR_AIModel, AI_Providers()[PR_AIChosen()]["default_model"])
+}
+
+; The grey "default: ..." an empty model box shows.
+PR_DefaultCue(box, model) {
+    try SendMessage(0x1703, 0, StrPtr(model = "" ? "" : "default: " model), box)
 }
 
 ; Why AI menu actions could not use a provider, going by the window as it
@@ -436,6 +440,7 @@ PR_AddRow(e, y, cw) {
         row["model"].Text := Trim(QT_Setting(id "_model", ""))
         row["model"].OnEvent("Change", PR_MakeDescribe(id))
         row["default"] := providers[id]["default_model"]
+        PR_DefaultCue(row["model"], row["default"])
         PR_Gui.Add("Button", "x+4 y" (y - 1) " w" cw["btn"] " h23", "Models")
             .OnEvent("Click", PR_MakeFetch(id))
     }

@@ -94,6 +94,10 @@ T_Shows() {
     T_Eq(PR_AIModel.Text, "", "shows: a blank model as blank")
     T_Eq(T_Cue(PR_AIModel), "default: claude-sonnet-5-5", "shows: the empty box says which default blank means")
     T_Eq(AI_Config()["model"], "claude-sonnet-5-5", "shows: which is the one AI actions use")
+    T_Check(T_Cue(PR_Rows["openai"]["model"]) == "default: gpt-6.1-sol" && T_Cue(PR_Rows["gemini"]["model"]) == "default: gemini-3.8-flash"
+        && T_Cue(PR_Rows["ollama"]["model"]) == "default: llama3.1", "shows: each engine's empty model box says its default too",
+        T_Cue(PR_Rows["openai"]["model"]) " | " T_Cue(PR_Rows["gemini"]["model"]) " | " T_Cue(PR_Rows["ollama"]["model"]))
+    T_Eq(T_Cue(PR_Rows["custom"]["model"]), "", "shows: ... and nothing where there is no default, the custom endpoint")
     PR_Close()
 
     T_Reset()
