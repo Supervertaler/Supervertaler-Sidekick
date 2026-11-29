@@ -18,9 +18,8 @@ guesswork.
   have, the folder it runs from, and a newer version if there is one. Both
   are in the tray menu too. The section is added for everyone, whatever your
   own menu holds, and does not appear in the Library Editor. A copy run from
-  the source shows the version an installer built from it would have. (Not
-  in 2026.11.29.6, which was released earlier the same day: from the release
-  after it.)
+  the source shows the version an installer built from it would have. (Released
+  on its own, later the same day as 2026.11.29.6, which does not have it.)
 - **Sidekick tells you when a newer version is out.** An installed Sidekick
   asks GitHub once a day, a minute after it starts, which release is the
   latest. If yours is older, the tray menu gets a **Get Sidekick …** entry
