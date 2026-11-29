@@ -32,6 +32,7 @@ Information:
 #Include "lib\editor.ahk"
 #Include "lib\providers.ahk"
 #Include "lib\update.ahk"
+#Include "lib\about.ahk"
 #Include "lib\expander.ahk"
 ; Generated from data/expansions.json. Optional, because a fresh install has
 ; not written one yet and the script still has to start so the editor can
@@ -132,7 +133,7 @@ EX_EnsureFresh()
 SK_SyncLocked()
 
 global SidekickData := LoadMenuData()
-global MenuPopup     := BuildMenuFromData(PK_WithPacks(SidekickData["menu"]))
+global MenuPopup     := BuildMenuFromData(AB_WithHelp(PK_WithPacks(SidekickData["menu"])))
 RegisterHotstrings(SidekickData["hotstrings"])
 
 ; Start watching the clipboard (see lib\clipboard.ahk).
@@ -152,6 +153,9 @@ RegisterUserShortcuts()
 
 ; An installed copy asks, once a day, whether a newer one has been released
 ; (see lib\update.ahk). A git checkout has no version and does not.
+; Help and About, in the tray menu (see lib\about.ahk). First, so that the
+; update entries sit above them.
+AB_Init()
 UP_Init()
 
 ; Rebuild anything that changes between openings, then show the menu.
@@ -168,7 +172,7 @@ ShowMainMenu(x := unset, y := unset) {
 ReloadSidekickMenu() {
     global SidekickData, MenuPopup
     SidekickData := LoadMenuData()
-    MenuPopup := BuildMenuFromData(PK_WithPacks(SidekickData["menu"]))
+    MenuPopup := BuildMenuFromData(AB_WithHelp(PK_WithPacks(SidekickData["menu"])))
 }
 
 ; Functions implemented in this script that data entries may call by name.
@@ -186,6 +190,8 @@ RegisterBuiltInActions() {
     RegisterAction("OpenProviderSettings", OpenProviderSettings)
     RegisterAction("OpenExpansionEditor", OpenExpansionEditor)
     RegisterAction("ReloadSidekick", (*) => Reload())
+    RegisterAction("OpenHelp", AB_OpenHelp)
+    RegisterAction("OpenAbout", AB_Show)
     RegisterAction("ToggleClipboardCapture", CB_ToggleCapture)
     RegisterAction("BoldHtml", BoldHtml)
     RegisterAction("ItalicHtml", ItalicHtml)

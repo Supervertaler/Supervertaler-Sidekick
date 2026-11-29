@@ -107,6 +107,33 @@ T_UnitPhase() {
     T_Check(UP_Shown = "" && UP_Offer("2026.12.1.1") && UP_Shown = "2026.12.1.1" && T_TrayCount() = before + 3, "offer: a newer version gets a tray entry")
     T_Check(!UP_Offer("2026.12.1.1") && T_TrayCount() = before + 3, "offer: the same one again adds nothing")
     T_Check(UP_Offer("2026.12.2.1") && UP_Shown = "2026.12.2.1" && T_TrayCount() = before + 3, "offer: a still newer one replaces it")
+
+    T_About()
+}
+
+; lib\about.ahk: the version of a copy run from the source, and the Help
+; section the views add to the menu.
+T_About() {
+    T_Eq(AB_VersionFromLog("2026.11.29`n2026.11.29`n2026.11.29`n2026.11.28`n2026.11.28`n"), "2026.11.29.3", "about: the third commit of the 29th")
+    T_Eq(AB_VersionFromLog("2026.11.03`r`n2026.11.03`r`n2026.10.31`r`n"), "2026.11.3.2", "about: leading zeros gone, as the installer build has it; CRLF")
+    T_Eq(AB_VersionFromLog("2026.01.05"), "2026.1.5.1", "about: one commit, no line end")
+    T_Eq(AB_VersionFromLog("2026.11.29`n2026.11.28`n2026.11.29`n"), "2026.11.29.2", "about: counted by date, as the build counts, not by run")
+    for bad in ["", "`n`n", "fatal: not a git repository", "2026-11-29`n", "2026.11.29 extra`n", "29.11.2026`n"]
+        T_Eq(AB_VersionFromLog(bad), "", "about: not a list of commit dates - '" T_Esc(bad) "'")
+    T_Check(UP_Parse(AB_VersionFromLog("2026.11.29`n")) is Array, "about: what comes out is a version the update check can compare")
+    T_Eq(AB_GitVersion(A_ScriptDir), "", "about: a folder that is not a git checkout has no version, and git is not asked")
+    T_Check(InStr(AB_VersionLine(), "2026.11.19.4") && !InStr(AB_VersionLine(), "evelopment"), "about: an installed copy shows its own version", AB_VersionLine())
+    try FileDelete(UP_VersionFile())
+    T_Eq(AB_VersionLine(), "Development copy, run from the source", "about: no version.txt and no git - says what it is, without a number")
+
+    menu := [Map("kind", "heading", "label", "A"), Map("kind", "submenu", "label", "Settings", "items", [])]
+    out := AB_WithHelp(menu)
+    last := out[out.Length]
+    T_Check(menu.Length = 2 && out.Length = 3 && out[1] == menu[1] && last["kind"] = "submenu" && last["label"] = "Help",
+        "about: the Help section goes after everything, in a copy - the menu itself is not changed")
+    T_Check(last["items"].Length = 2 && last["items"][1]["func"] = "OpenHelp" && last["items"][2]["func"] = "OpenAbout",
+        "about: with Help and About in it")
+    T_Check(AB_WithHelp([]).Length = 1, "about: an empty menu still gets it")
 }
 
 ; ---------------------------------------------------------------------------

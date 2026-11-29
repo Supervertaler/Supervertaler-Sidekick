@@ -59,7 +59,7 @@ foreach ($d in @((Join-Path $appData 'Supervertaler'), (Join-Path $root 'data\se
     (@{ user_data_path = (Join-Path $root 'data') } | ConvertTo-Json), $utf8)
 Write-Host "INFO  scratch folder: $root"
 
-$libs = 'jxon', 'sharedkeys', 'data', 'menu_builder', 'ai', 'markdown', 'quicktrans', 'providers', 'update'
+$libs = 'jxon', 'sharedkeys', 'data', 'menu_builder', 'ai', 'markdown', 'quicktrans', 'providers', 'update', 'about'
 $wrapper = Join-Path $run 'test.ahk'
 $lines = @('#Requires AutoHotkey v2.0', '#NoTrayIcon', '#SingleInstance Off', '#Warn All, StdOut', 'OnError(T_OnError)')
 $lines += $libs | ForEach-Object { '#Include "' + (Join-Path $repo "lib\$_.ahk") + '"' }
@@ -108,7 +108,7 @@ function Invoke-Phase([string]$exe, [string]$phase, [int]$timeoutSec = 300) {
     $out = Join-Path $run "stdout-$phase-$bits.txt"
     if (Test-Path -LiteralPath $out) {
         $warn = (Get-Content -LiteralPath $out -Raw) -split '(?=\r?\n[A-Z]:\\)' |
-            Where-Object { $_ -match '(\\update|update-check-test)\.ahk \(\d+\) : ==> (Warning|Error)' -and $_ -notmatch 'same name as a global' }
+            Where-Object { $_ -match '(\\update|\\about|update-check-test)\.ahk \(\d+\) : ==> (Warning|Error)' -and $_ -notmatch 'same name as a global' }
         if ($warn) { Say "FAIL  $phase ($bits-bit): AutoHotkey warnings in the new files:"; $warn | ForEach-Object { Write-Host $_.Trim() } }
     }
 }

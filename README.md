@@ -52,8 +52,10 @@ On first run, Sidekick copies the starter menu from `data.example/` into
 `data/` and opens with a working set of searches and conversions. From there
 you make it yours.
 
-> Sidekick requests administrator rights on launch. This is deliberate: without
-> them, its hotkeys are ignored by any window that is itself elevated.
+> Sidekick runs without administrator rights, like any ordinary program. One
+> consequence: Windows does not let it reach a program you started with **Run
+> as administrator**, so its shortcuts do nothing while such a window is in
+> front.
 
 ### Setting up AI
 
@@ -160,6 +162,7 @@ lib/
   editor.ahk          the Library Editor
   data.ahk            reads and writes the JSON
   update.ahk          asks, once a day, whether a newer version is out
+  about.ahk           Help, and About with the version number
   jxon.ahk            JSON parser (third-party)
 data/                 your content — gitignored
 data.example/         generic starter set, shipped
