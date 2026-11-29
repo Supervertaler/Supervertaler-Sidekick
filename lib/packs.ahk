@@ -161,7 +161,7 @@ PK_WithPacks(menu) {
     if (entries.Length = 0)
         return menu
     sub := Map("kind", "submenu",
-               "label", "• " PK_ActiveName() " (language pack)",
+               "label", PK_ActiveName() " (language pack)",
                "items", entries,
                "pack", entries[1]["pack"])
     out := []

@@ -29,27 +29,27 @@
     },
     {
       "kind": "submenu",
-      "label": "• HTML:",
+      "label": "HTML:",
       "items": [
         {
           "kind": "text",
-          "label": "• HTML link",
+          "label": "HTML link",
           "value": "<a href=\"https://example.com/\">link text</a>"
         }
       ]
     },
     {
       "kind": "submenu",
-      "label": "• Special characters:",
+      "label": "Special characters:",
       "items": [
         {
           "kind": "text",
-          "label": "• 👍📎",
+          "label": "👍📎",
           "value": "👍📎"
         },
         {
           "kind": "text",
-          "label": "• Bullet",
+          "label": "Bullet",
           "value": "• "
         },
         {
@@ -186,7 +186,7 @@
     },
     {
       "kind": "submenu",
-      "label": "• Regex:",
+      "label": "Regex:",
       "items": [
         {
           "kind": "text",
@@ -212,42 +212,42 @@
     },
     {
       "kind": "action",
-      "label": "• Translate the selection…  (Ctrl+Alt+T)",
+      "label": "Translate the selection…  (Ctrl+Alt+T)",
       "func": "OpenQuickTrans"
     },
     {
       "kind": "ai",
-      "label": "• Ask a question (any language)",
+      "label": "Ask a question (any language)",
       "prompt": "Craft a response to any given message, regardless of the language it's in. The response should adhere to the original sender's tone, style, formatting, and cultural or regional context. Maintain the same level of formality and emotional tone as the original message. Responses may be of any length, provided they effectively communicate the response to the original sender:"
     },
     {
       "kind": "ai",
-      "label": "• Explain",
+      "label": "Explain",
       "prompt": "Explain the following:"
     },
     {
       "kind": "ai",
-      "label": "• Proofread (multilingual)",
+      "label": "Proofread (multilingual)",
       "prompt": "Please correct the text I provide. Your job is to identify and amend any typos, misspellings, missing words, etc., regardless of the language it's in. It's important that the language of the original text be maintained in the corrected version. You're allowed to change the word order where necessary for coherence, but remember to keep the original intent of the text intact. The output should be just the corrected text, with no additional comments or markings. Present the original above the proofread version, with the original and proofread versions indicated like this: 'Original: …' and 'Proofread: …' Please put 'Original: …' and 'Proofread: …' on their own lines, and the text itself on the lines directly below these words, so the text in question is aligned vis-à-vis the left margin. Please also separate the two with a line, so before 'Proofread: ', there should be a dashed line. If no changes are made, indicate this at the very bottom as follows: 'Yay, no changes were made.' Please provide a numbered list of each change you made at the very bottom, as follows: 1. het ➜ de (explain why here)\n2. onderneem ➜ onderneemt (explain why here)\n1. met één trage laadtij ➜ met een trage laadtijd (explain why here). // Please also put single asterisks around any changed bits in the Original section. // Please copy the proofread version to the clipboard, so just the original, with any changes, to the Windows clipboard!"
     },
     {
       "kind": "ai",
-      "label": "• Rephrase (5 options)",
+      "label": "Rephrase (5 options)",
       "prompt": "Rephrase the following text or paragraph to ensure clarity, conciseness, and a natural flow. Give me 5 different versions. The revision should preserve the tone, style, and formatting of the original text. Additionally, correct any grammar and spelling errors you come across. If the text is Dutch, give me Dutch suggestions; if the text is English, give me English suggestions. Present the original above the revised versions, with the original and revised versions indicated like this: 'Original: …' and 'Revised versions: …'"
     },
     {
       "kind": "ai",
-      "label": "• Make it sound better",
+      "label": "Make it sound better",
       "prompt": "can you please rewrite this so it sounds better?"
     },
     {
       "kind": "ai",
-      "label": "• Summarise",
+      "label": "Summarise",
       "prompt": "Summarise the following:"
     },
     {
       "kind": "ai",
-      "label": "• Expand",
+      "label": "Expand",
       "prompt": "Considering the original tone, style, and formatting, please help me express the following idea in a clearer and more articulate way. The style of the message could be formal, informal, casual, empathetic, assertive, or persuasive, depending on the context of the original message. The text should be divided into paragraphs for readability. No specific language complexities need to be avoided and the focus should be equally distributed throughout the message. There's no set minimum or maximum length. Here's what I’m trying to say:"
     },
     {
@@ -259,57 +259,57 @@
     },
     {
       "kind": "action",
-      "label": "• Uppercase",
+      "label": "Uppercase",
       "func": "ClipboardPasteUppercase"
     },
     {
       "kind": "action",
-      "label": "• Lowercase",
+      "label": "Lowercase",
       "func": "ClipboardPasteLowercase"
     },
     {
       "kind": "action",
-      "label": "• Title case",
+      "label": "Title case",
       "func": "ClipboardPasteTitlecase"
     },
     {
       "kind": "action",
-      "label": "• Sentence case",
+      "label": "Sentence case",
       "func": "ClipboardPasteSentenceCase"
     },
     {
       "kind": "action",
-      "label": "• Single curly quotes: ‘Example’",
+      "label": "Single curly quotes: ‘Example’",
       "func": "SingleCurlyQuotes"
     },
     {
       "kind": "action",
-      "label": "• Double curly quotes: “Example”",
+      "label": "Double curly quotes: “Example”",
       "func": "DoubleCurlyQuotes"
     },
     {
       "kind": "action",
-      "label": "• Round brackets: (Example)",
+      "label": "Round brackets: (Example)",
       "func": "PutInRoundBrackets"
     },
     {
       "kind": "action",
-      "label": "• Square brackets: [Example]",
+      "label": "Square brackets: [Example]",
       "func": "PutInSquareBrackets"
     },
     {
       "kind": "action",
-      "label": "• Remove soft hyphens (U+00AD)",
+      "label": "Remove soft hyphens (U+00AD)",
       "func": "RemoveSoftHyphens"
     },
     {
       "kind": "action",
-      "label": "• Convert double quotes to single quotes",
+      "label": "Convert double quotes to single quotes",
       "func": "DoubleToSingleQuotes"
     },
     {
       "kind": "action",
-      "label": "• Make <b>bold</b>",
+      "label": "Make <b>bold</b>",
       "func": "BoldHtml"
     },
     {
@@ -319,82 +319,82 @@
     },
     {
       "kind": "multisearch",
-      "label": "• MultiSearch (current language pair)",
+      "label": "MultiSearch (current language pair)",
       "value": "https://patents.google.com/?q={q}\nhttps://iate.europa.eu/search/byUrl?term={q}&sl={sl}&tl={tl}\nhttps://www.proz.com/search/?term={q}&from={sl3b}&to={tl3b}&results_per_page=25&es=1\nhttps://beijerdictionary.com/?q={q}&from={sl}&to={tl}\nhttps://context.reverso.net/translation/{sl_full}-{tl_full}/{q}\nhttps://juremy.com/search?src={sl3}&dst={tl3}&q={q}&opts=ia&tool=iws\nhttps://www.linguee.com/{sl_full}-{tl_full}/search?source=auto&query={q}\nhttps://{sl}.wikipedia.org/w/index.php?search={q}\nhttps://{sl}.wiktionary.org/wiki/{q}\nhttps://www.acronymfinder.com/~/search/af.aspx?Acronym={q}\nhttps://babelnet.org/search?word={q}&lang={sl_upper}&transLang={tl_upper}"
     },
     {
       "kind": "search",
-      "label": "• AcronymFinder",
+      "label": "AcronymFinder",
       "url": "https://www.acronymfinder.com/~/search/af.aspx?string=exact&Acronym={q}"
     },
     {
       "kind": "search",
-      "label": "• BabelNet",
+      "label": "BabelNet",
       "url": "https://babelnet.org/search?word={q}&lang={sl_upper}&transLang={tl_upper}"
     },
     {
       "kind": "search",
-      "label": "• BeijerDictionary.com (Ctrl-Alt-b)",
+      "label": "BeijerDictionary.com (Ctrl-Alt-b)",
       "url": "https://beijerdictionary.com/?q={q}&from={sl}&to={tl}"
     },
     {
       "kind": "search",
-      "label": "• Google this! (Ctrl+/)",
+      "label": "Google this! (Ctrl+/)",
       "url": "http://www.google.co.uk/search?hl=en&safe=off&q={q}"
     },
     {
       "kind": "search",
-      "label": "• Google Patents",
+      "label": "Google Patents",
       "url": "https://patents.google.com/?q=\"{q}\""
     },
     {
       "kind": "search",
-      "label": "• IATE",
+      "label": "IATE",
       "url": "https://iate.europa.eu/search/byUrl?term={q}&sl={sl}&tl={tl}"
     },
     {
       "kind": "search",
-      "label": "• Juremy",
+      "label": "Juremy",
       "url": "https://juremy.com/search?src={sl3}&dst={tl3}&q={q}&opts=ia&tool=iws"
     },
     {
       "kind": "search",
-      "label": "• Linguee",
+      "label": "Linguee",
       "url": "https://www.linguee.com/{sl_full}-{tl_full}/search?source=auto&query={q}"
     },
     {
       "kind": "action",
-      "label": "• Microsoft Terminology Search",
+      "label": "Microsoft Terminology Search",
       "func": "MicrosoftTerminologySearch"
     },
     {
       "kind": "search",
-      "label": "• ProZ",
+      "label": "ProZ",
       "url": "https://www.proz.com/search/?term={q}&from={sl3b}&to={tl3b}&results_per_page=25&es=1"
     },
     {
       "kind": "search",
-      "label": "• Reverso",
+      "label": "Reverso",
       "url": "https://context.reverso.net/translation/{sl_full}-{tl_full}/{q}"
     },
     {
       "kind": "search",
-      "label": "• Wikipedia (source language)",
+      "label": "Wikipedia (source language)",
       "url": "https://{sl}.wikipedia.org/w/index.php?search={q}"
     },
     {
       "kind": "search",
-      "label": "• Wikipedia (target language)",
+      "label": "Wikipedia (target language)",
       "url": "https://{tl}.wikipedia.org/w/index.php?search={q}"
     },
     {
       "kind": "search",
-      "label": "• Wiktionary (source language)",
+      "label": "Wiktionary (source language)",
       "url": "https://{sl}.wiktionary.org/wiki/{q}"
     },
     {
       "kind": "search",
-      "label": "• Wiktionary (target language)",
+      "label": "Wiktionary (target language)",
       "url": "https://{tl}.wiktionary.org/wiki/{q}"
     },
     {

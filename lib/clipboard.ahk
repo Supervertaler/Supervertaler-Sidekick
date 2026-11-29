@@ -646,7 +646,7 @@ CB_SnippetContainer() {
     }
     sub := Map()
     sub["kind"]  := "submenu"
-    sub["label"] := "• Clipboard snippets:"
+    sub["label"] := "Clipboard snippets:"
     sub["items"] := []
     SidekickData["menu"].InsertAt(3, sub)
     return sub["items"]
