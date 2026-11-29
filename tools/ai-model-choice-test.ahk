@@ -92,8 +92,8 @@ T_Shows() {
     IniWrite("", SettingsFile(), "AI", "Model")
     PR_Build()
     T_Eq(PR_AIModel.Text, "", "shows: a blank model as blank")
-    T_Eq(T_Cue(PR_AIModel), "default: claude-opus-5", "shows: the empty box says which default blank means")
-    T_Eq(AI_Config()["model"], "claude-opus-5", "shows: which is the one AI actions use")
+    T_Eq(T_Cue(PR_AIModel), "default: claude-sonnet-5-5", "shows: the empty box says which default blank means")
+    T_Eq(AI_Config()["model"], "claude-sonnet-5-5", "shows: which is the one AI actions use")
     PR_Close()
 
     T_Reset()
@@ -139,16 +139,16 @@ T_Lists() {
     PR_Build()
     T_Choose("gemini")
     T_Eq(PR_AIModel.Text, "", "lists: another provider starts blank, at its default")
-    T_Eq(T_Cue(PR_AIModel), "default: gemini-2.5-flash", "lists: and the box says which")
-    short := "gemini-3.8-flash|gemini-3.5-flash-lite|gemini-3.1-pro-preview"
+    T_Eq(T_Cue(PR_AIModel), "default: gemini-3.8-flash", "lists: and the box says which")
+    short := "gemini-3.8-flash|gemini-3.5-flash-lite|gemini-4-argon"
     T_Eq(T_Items(PR_AIModel), short, "lists: that provider's short list")
     T_Eq(PR_Status.Value, "Click Save to use Gemini for AI menu actions.", "lists: says what Save will do")
 
-    PR_Fetched["gemini"] := ["gemini-3.8-flash", "gemini-4-argon", "GEMINI-3.1-PRO-PREVIEW", "gemini-2.5-flash"]
+    PR_Fetched["gemini"] := ["gemini-3.8-flash", "gemini-4-neon", "GEMINI-4-ARGON", "gemini-2.5-flash"]
     PR_AIModel.Text := "acme-tuned-gemini"
     PR_AllModels.Value := 1
     PR_FillAll()
-    T_Eq(T_Items(PR_AIModel), short "|gemini-4-argon|gemini-2.5-flash", "lists: Show all models adds what the provider listed, once each")
+    T_Eq(T_Items(PR_AIModel), short "|gemini-4-neon|gemini-2.5-flash", "lists: Show all models adds what the provider listed, once each")
     T_Eq(T_Items(PR_AIModel), T_Items(PR_Rows["gemini"]["model"]), "lists: the same as the Gemini row's")
     T_Eq(PR_AIModel.Text, "acme-tuned-gemini", "lists: and keeps what was typed")
     PR_AllModels.Value := 0
@@ -156,7 +156,7 @@ T_Lists() {
     T_Eq(T_Items(PR_AIModel), short, "lists: unticked, the short list again")
 
     T_Choose("anthropic")
-    T_Eq(T_Items(PR_AIModel), "claude-sonnet-5-5|claude-opus-5-5|claude-fable-5-2", "lists: back to Claude, Claude's list")
+    T_Eq(T_Items(PR_AIModel), "claude-haiku-5-5|claude-sonnet-5-5|claude-opus-5-5|claude-fable-5-2", "lists: back to Claude, Claude's list")
     PR_AIModel.Text := "claude-opus-5-5"
     PR_Describe(PR_AIChosen(), PR_AIModel)
     T_Check(InStr(PR_Status.Value, "Claude Opus 5.5 " Chr(0x2013) " premium") = 1, "lists: a short-list model's verdict on the status line, as in the rows")
@@ -201,9 +201,9 @@ T_Save() {
     T_Eq(PR_AIModel.Text, "gpt-6.1-sol", "save: shown again next time")
     PR_AIModel.Text := ""
     PR_Save()
-    T_Check(InStr(PR_Status.Value, " AI menu actions now use OpenAI, its default model, gpt-5."), "save: blank, said as the default", PR_Status.Value)
+    T_Check(InStr(PR_Status.Value, " AI menu actions now use OpenAI, its default model, gpt-6.1-sol."), "save: blank, said as the default", PR_Status.Value)
     T_Eq(IniRead(SettingsFile(), "AI", "Model"), "", "save: written blank")
-    T_Eq(AI_Config()["model"], "gpt-5", "save: AI actions use the default")
+    T_Eq(AI_Config()["model"], "gpt-6.1-sol", "save: AI actions use the default")
     PR_Close()
 
     ; Nothing changed: nothing said, [AI] not written.
@@ -399,14 +399,14 @@ T_SendPhase() {
     T_Eq(T_Send(HandlerAI(entry)), "fake openai #4 | model gpt-6-luna | authorization " StrLen("Bearer " KO),
         "send: an entry's own model, with the provider picked in the window")
     entry.Delete("model"), entry["provider"] := "anthropic"
-    T_Eq(T_Send(HandlerAI(entry)), "fake anthropic #5 | model claude-opus-5 | x-api-key " StrLen(KA),
+    T_Eq(T_Send(HandlerAI(entry)), "fake anthropic #5 | model claude-sonnet-5-5 | x-api-key " StrLen(KA),
         "send: an entry's own provider, with that provider's default model")
 
     PR_Build()
     PR_AIModel.Text := ""
     PR_Save()
     PR_Close()
-    T_Eq(T_Send(ask), "fake openai #6 | model gpt-5 | authorization " StrLen("Bearer " KO),
+    T_Eq(T_Send(ask), "fake openai #6 | model gpt-6.1-sol | authorization " StrLen("Bearer " KO),
         "send: blank in the window, the provider's default")
 
     ; Past the window, by hand: a provider with no key, then one whose key
@@ -417,7 +417,7 @@ T_SendPhase() {
     T_WriteLocked(Map("gemini", T_LockWithEntropy(KG)))
     T_Eq(T_Send(ask), T_M2("Gemini"), "send: a key that can't be read, no request - M2")
     T_WritePlain(Map("claude", KA, "openai", KO, "gemini", KG))
-    T_Eq(T_Send(ask), "fake gemini #7 | model gemini-2.5-flash | x-goog-api-key " StrLen(KG),
+    T_Eq(T_Send(ask), "fake gemini #7 | model gemini-3.8-flash | x-goog-api-key " StrLen(KG),
         "send: with a key, Gemini - and nothing was sent in between")
 
     log := FileExist(T_Root "\fake-requests.txt") ? FileRead(T_Root "\fake-requests.txt", "UTF-8") : ""

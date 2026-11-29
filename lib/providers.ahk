@@ -41,7 +41,7 @@ global PR_NoteColour := "cA0400A"
 ; The short list.
 ;
 ; Supervertaler for Trados's own, copied from core/src/LlmModels.cs in the
-; Supervertaler-Plugin-Core repository on 2026-10-17, so that the two products
+; Supervertaler-Plugin-Core repository on 2026-11-29, so that the two products
 ; recommend the same models. It is a copy, not a link — Sidekick runs without
 ; either plugin installed — so when that list changes, change this one.
 ; Same order as there; the verdict shows on the status line when a model is
@@ -50,6 +50,9 @@ global PR_NoteColour := "cA0400A"
 PR_ShortList(id) {
     static lists := Map(
         "anthropic", [
+            ["claude-haiku-5-5", "Claude Haiku 5.5 – budget ($0.10/$0.50): "
+                . "Anthropic's smallest and fastest, for small mechanical "
+                . "requests rather than whole documents"],
             ["claude-sonnet-5-5", "Claude Sonnet 5.5 – recommended: near-Opus "
                 . "quality at Sonnet cost ($2/$10 per 1M tokens)"],
             ["claude-opus-5-5", "Claude Opus 5.5 – premium ($4/$20): the top "
@@ -70,8 +73,8 @@ PR_ShortList(id) {
                 . "quality at $0.75/$3.75 per 1M tokens"],
             ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite – budget "
                 . "($0.30/$2.50): for high-volume work"],
-            ["gemini-3.1-pro-preview", "Gemini 3.1 Pro – Google's most "
-                . "capable ($2/$12); still a preview"]
+            ["gemini-4-argon", "Gemini 4 Argon – top quality: Google's most "
+                . "capable, $4/$20 per 1M tokens ($2/$10 until 30 Nov 2026)"]
         ],
         "mistral", [
             ["mistral-large-latest", "Mistral Large – flagship, best quality"],
@@ -93,8 +96,8 @@ PR_ShortList(id) {
             ["openai/gpt-6-luna", "GPT-6 Luna – OpenAI's cheapest"],
             ["google/gemini-3.8-flash", "Gemini 3.8 Flash – strong quality at "
                 . "low cost"],
-            ["google/gemini-3.1-pro-preview", "Gemini 3.1 Pro – Google's most "
-                . "capable; still a preview"],
+            ["google/gemini-4-argon", "Gemini 4 Argon – Google's most "
+                . "capable"],
             ["google/gemma-4-31b-it", "Gemma 4 31B – open weights, strong "
                 . "multilingual quality"],
             ["google/gemma-4-26b-a4b-it", "Gemma 4 26B MoE – near-31B quality "

@@ -82,11 +82,11 @@ AI_Providers() {
             "auth_prefix",  "",
             "version_header", "anthropic-version",
             "version_value",  "2023-06-01",
-            "default_model", "claude-opus-5",
+            "default_model", "claude-sonnet-5-5",
             "needs_key",    true
         ),
         "openai", AI_OpenAIShaped("OpenAI",
-                                  "https://api.openai.com/v1", "gpt-5"),
+                                  "https://api.openai.com/v1", "gpt-6.1-sol"),
         ; Gemini names the model in the URL rather than the body, so its entry
         ; carries a {model} placeholder that the caller fills in.
         "gemini", Map(
@@ -100,7 +100,7 @@ AI_Providers() {
             "auth_prefix",  "",
             "version_header", "",
             "version_value",  "",
-            "default_model", "gemini-2.5-flash",
+            "default_model", "gemini-3.8-flash",
             "needs_key",    true
         ),
         "mistral",    AI_OpenAIShaped("Mistral",
@@ -108,10 +108,10 @@ AI_Providers() {
                                       "mistral-small-latest"),
         "deepseek",   AI_OpenAIShaped("DeepSeek",
                                       "https://api.deepseek.com/v1",
-                                      "deepseek-chat"),
+                                      "deepseek-v4-flash"),
         "openrouter", AI_OpenAIShaped("OpenRouter",
                                       "https://openrouter.ai/api/v1",
-                                      "anthropic/claude-sonnet-5"),
+                                      "anthropic/claude-sonnet-5.5"),
         ; Local models need no key, so the endpoint is the only gate.
         "ollama",     AI_OpenAIShaped("Ollama (local)", ollama,
                                       "llama3.1", false),

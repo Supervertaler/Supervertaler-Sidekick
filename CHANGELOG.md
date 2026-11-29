@@ -22,6 +22,20 @@ guesswork.
   close** does. Select part of the answer first and Enter types just the
   selection. The line at the top of the window says which keys do what.
 
+### Changed
+
+- **The model lists match the Trados and memoQ plugins again.** Gemini 4
+  Argon replaces Gemini 3.1 Pro (Preview) as the top Gemini model, under
+  Gemini and under OpenRouter, and Claude Haiku 5.5 joins the Claude list
+  for small, mechanical requests. If you had Gemini 3.1 Pro chosen, it stays
+  chosen and keeps working.
+- **A blank model box means a current model.** The model Sidekick uses when
+  you have not picked one is now Claude Sonnet 5.5, GPT-6.1 Sol, Gemini 3.8
+  Flash, DeepSeek V4 Flash, and Claude Sonnet 5.5 on OpenRouter – the ones
+  the lists recommend. They were Claude Opus 5, GPT-5, Gemini 2.5 Flash,
+  `deepseek-chat` (which DeepSeek has withdrawn) and Claude Sonnet 5. A
+  model you picked yourself is not touched.
+
 ### Fixed
 
 - **An error message can no longer be inserted.** After a failed request,
