@@ -239,6 +239,9 @@ PR_Build() {
     ; shows the result, which is all the button was ever for.
     PR_AllModels := PR_Gui.Add("CheckBox", "x+6 yp w140", "Show all models")
     PR_AllModels.OnEvent("Click", (*) => PR_OnShowAll())
+    PR_Tip(PR_AllModels, "Ticked: each list also shows every model its "
+                       . "provider has listed for your key. Unticked: only "
+                       . "the few worth recommending.")
     PR_Gui.Add("Button", "x+80 yp-4 w90 h26 Default", "Save")
         .OnEvent("Click", (*) => PR_Save())
     PR_Gui.Add("Button", "x+6 yp w80 h26", "Close")
@@ -441,8 +444,11 @@ PR_AddRow(e, y, cw) {
         row["model"].OnEvent("Change", PR_MakeDescribe(id))
         row["default"] := providers[id]["default_model"]
         PR_DefaultCue(row["model"], row["default"])
-        PR_Gui.Add("Button", "x+4 y" (y - 1) " w" cw["btn"] " h23", "Models")
-            .OnEvent("Click", PR_MakeFetch(id))
+        btn := PR_Gui.Add("Button", "x+4 y" (y - 1) " w" cw["btn"] " h23", "Models")
+        btn.OnEvent("Click", PR_MakeFetch(id))
+        PR_Tip(btn, "Ask " providers[id]["label"] " which models this key "
+                  . "can use, and add them to the list. Untick Show all "
+                  . "models to see only the recommended ones again.")
     }
 
     return row
@@ -461,6 +467,34 @@ PR_AddNote(row, y, cw) {
     row["noteCtl"] := note
     note.GetPos(, , , &h)
     return y + h + 2
+}
+
+; A tooltip on a control: Windows' own, which the control's window owns, so
+; it goes when the window does and there is nothing here to keep or free.
+; Returns the tooltip's window, or 0 - a tooltip that could not be made is
+; not worth an error.
+PR_Tip(ctrl, text) {
+    try {
+        ; WS_POPUP, TTS_ALWAYSTIP, TTS_NOPREFIX.
+        tip := DllCall("CreateWindowEx", "UInt", 0, "Str", "tooltips_class32",
+                       "Ptr", 0, "UInt", 0x80000003, "Int", 0, "Int", 0,
+                       "Int", 0, "Int", 0, "Ptr", ctrl.Gui.Hwnd, "Ptr", 0,
+                       "Ptr", 0, "Ptr", 0, "Ptr")
+        if !tip
+            return 0
+        ; TOOLINFOW: size, flags, owner, id (the control), rect, instance, text.
+        info := Buffer(A_PtrSize = 8 ? 72 : 48, 0)
+        NumPut("UInt", info.Size, "UInt", 0x11, info)          ; TTF_IDISHWND | TTF_SUBCLASS
+        NumPut("Ptr", ctrl.Gui.Hwnd, "Ptr", ctrl.Hwnd, info, 8)
+        NumPut("Ptr", StrPtr(text), info, A_PtrSize = 8 ? 48 : 36)
+        SendMessage(0x418, 0, 320, tip)                        ; TTM_SETMAXTIPWIDTH: wraps
+        if !SendMessage(0x432, 0, info.Ptr, tip) {             ; TTM_ADDTOOLW
+            DllCall("DestroyWindow", "Ptr", tip)
+            return 0
+        }
+        return tip
+    } catch
+        return 0
 }
 
 ; Grey placeholder text inside an empty field. EM_SETCUEBANNER is 0x1501.

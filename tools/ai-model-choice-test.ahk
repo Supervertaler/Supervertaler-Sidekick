@@ -98,6 +98,10 @@ T_Shows() {
         && T_Cue(PR_Rows["ollama"]["model"]) == "default: llama3.1", "shows: each engine's empty model box says its default too",
         T_Cue(PR_Rows["openai"]["model"]) " | " T_Cue(PR_Rows["gemini"]["model"]) " | " T_Cue(PR_Rows["ollama"]["model"]))
     T_Eq(T_Cue(PR_Rows["custom"]["model"]), "", "shows: ... and nothing where there is no default, the custom endpoint")
+    tip := PR_Tip(PR_AllModels, "A tooltip, long enough to wrap: " T_TipFill())
+    T_Check(tip && WinGetClass(tip) = "tooltips_class32" && SendMessage(0x40D, 0, 0, tip) = 1,      ; TTM_GETTOOLCOUNT
+        "shows: a tooltip is made for a control, with that control as its one tool")
+    T_Eq(PR_Tip({}, "nothing to hang it on"), 0, "shows: a tooltip that can't be made is 0, not an error")
     PR_Close()
 
     T_Reset()
@@ -654,4 +658,11 @@ T_LockWithEntropy(key) {
     p := NumGet(out, A_PtrSize, "Ptr")
     try return SK_Base64(p, NumGet(out, 0, "UInt"))
     finally DllCall("LocalFree", "Ptr", p, "Ptr")
+}
+
+T_TipFill() {
+    out := ""
+    Loop 40
+        out .= "word "
+    return out
 }

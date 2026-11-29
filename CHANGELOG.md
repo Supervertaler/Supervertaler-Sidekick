@@ -41,6 +41,10 @@ guesswork.
   in grey – "default: gemini-3.8-flash" – as the **AI menu actions use:**
   box already did.
 
+- **Models and Show all models say what they do.** Hover over either in
+  **AI providers & keys** for a tooltip, which also says how to get back to
+  the short list: untick **Show all models**.
+
 ### Fixed
 
 - **An error message can no longer be inserted.** After a failed request,
