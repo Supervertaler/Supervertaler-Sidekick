@@ -8,9 +8,8 @@
 ; is the latest. If that is newer, the tray menu gets a "Get Sidekick ..."
 ; entry that opens the download page, and a notification says so once.
 ;
-; It never downloads or runs anything: Sidekick runs with administrator
-; rights, and an installer fetched and started behind the user's back is not
-; a risk worth taking to save them two clicks.
+; It never downloads or runs anything: an installer fetched and started
+; behind the user's back is not a risk worth taking to save them two clicks.
 ;
 ; A copy with no version.txt - a git checkout, run as it is - has no version
 ; to compare, so none of this happens there: no request, no tray entries.
