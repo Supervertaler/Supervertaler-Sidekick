@@ -21,7 +21,8 @@ global AI_LastPrompt  := ""      ; for Retry
 global AI_LastOptions := ""
 global AI_Window      := ""
 global AI_Output      := ""      ; the answer box, a rich edit control
-global AI_Answer      := Map("raw", "", "text", "", "rtf", "")   ; what it shows
+global AI_Answer      := Map("raw", "", "text", "", "rtf", "",   ; what it shows
+                             "parts", [], "answer", false)
 global AI_Status      := ""
 global AI_BtnRetry    := ""
 global AI_BtnCopy     := ""
@@ -278,7 +279,7 @@ AI_Start(promptText, opts) {
         return
     }
 
-    body := AI_BuildBody(provider, model, promptText, opts, cfg)
+    body := AI_BuildBody(provider, model, promptText, AI_SendOptions(opts), cfg)
 
     try {
         req := ComObject("WinHttp.WinHttpRequest.5.1")
@@ -298,6 +299,66 @@ AI_Start(promptText, opts) {
     AI_Request := req
     AI_Busy := true
     SetTimer(AI_Poll, 120)
+}
+
+; ---------------------------------------------------------------------------
+; What every menu action is told besides its own prompt: to mark the text
+; that is meant to be pasted, so that Insert types that and not the "Here is
+; a cleaned-up version:" around it, and so that each alternative gets a key.
+; ---------------------------------------------------------------------------
+AI_InsertNote() {
+    return "Your reply is shown in a small window, from which the user pastes "
+         . "text back into the document they are working on. Put each piece "
+         . "of text that is meant to be pasted - the corrected, rewritten or "
+         . "translated text itself, and each alternative version when you "
+         . "offer several - between <insert> and </insert>, the best one "
+         . "first. Inside the tags goes only the text to paste: no quotation "
+         . "marks around it, no label, no comment. When nothing in the reply "
+         . "is meant to be pasted - an explanation, an answer to a question - "
+         . "use no tags."
+}
+
+; The options a request is built from: the entry's own, with the note above
+; added to its system prompt. A copy - Retry sends the entry's options again,
+; and must not find the note already in them.
+AI_SendOptions(opts) {
+    out := (opts is Map) ? opts.Clone() : Map()
+    system := GetKey(out, "system", "")
+    out["system"] := (system = "" ? "" : system "`n`n") AI_InsertNote()
+    return out
+}
+
+; The <insert> tags taken out of an answer. A Map with:
+;   "clean"  the answer without the tags - what Copy hands on
+;   "shown"  the same with [1], [2] ... before each marked piece
+;   "parts"  the marked pieces as plain text, at most nine: one per digit key
+; A tag without its partner is dropped and marks nothing. Found with InStr,
+; not a regular expression: an answer can be long, and this stays one pass.
+AI_Parts(md) {
+    static open := "<insert>", close := "</insert>"
+    parts := [], clean := "", shown := "", pos := 1
+    while (parts.Length < 9 && (from := InStr(md, open, false, pos))) {
+        to := InStr(md, close, false, from + StrLen(open))
+        if !to
+            break
+        before := AI_DropTags(SubStr(md, pos, from - pos))
+        inner := Trim(AI_DropTags(SubStr(md, from + StrLen(open), to - from - StrLen(open))), " `t`r`n")
+        plain := (inner = "") ? "" : Trim(MD_Render(inner)["text"], " `t`r`n")
+        clean .= before inner
+        shown .= before
+        if (plain != "") {
+            parts.Push(plain)
+            shown .= "**[" parts.Length "]**" (InStr(inner, "`n") ? "`n" : " ")
+        }
+        shown .= inner
+        pos := to + StrLen(close)
+    }
+    rest := AI_DropTags(SubStr(md, pos))
+    return Map("clean", clean rest, "shown", shown rest, "parts", parts)
+}
+
+AI_DropTags(s) {
+    return StrReplace(StrReplace(s, "</insert>", "", false), "<insert>", "", false)
 }
 
 ; ---------------------------------------------------------------------------
@@ -361,10 +422,21 @@ AI_Finish() {
         return
     }
 
-    AI_SetStatus("Done.")
     AI_ShowAnswer(text, true)
+    AI_SetStatus(AI_DoneStatus())
     AI_EnableButtons(true)
     try AI_Window.Flash()
+}
+
+; "Done.", and which keys insert what.
+AI_DoneStatus() {
+    global AI_Answer
+    n := AI_Answer["parts"].Length
+    if (n = 0)
+        return "Done.  Enter inserts the whole answer."
+    if (n = 1)
+        return "Done.  Enter or 1 inserts the marked text."
+    return "Done.  Enter inserts [1]; 1–" n " insert that one."
 }
 
 AI_ActiveProvider() {
@@ -492,6 +564,7 @@ AI_Fail(message) {
     AI_SetStatus("Failed.")
     AI_ShowAnswer(message)
     AI_EnableButtons(true)
+    try AI_BtnInsert.Enabled := 0          ; nobody wants an error typed into their document
 }
 
 ; ---------------------------------------------------------------------------
@@ -506,6 +579,7 @@ AI_ShowWindow() {
     }
 
     AI_BuildWindow()
+    AI_Keys()
     AI_Window.Show("w730 h480")
 }
 
@@ -535,6 +609,50 @@ AI_BuildWindow() {
     AI_Window.Add("Button", "x+8 w110", "Close").OnEvent("Click", AI_HideWindow)
 }
 
+; Keys in the answer window. Enter is Insert & close; a digit inserts the
+; piece of the answer with that number, when the answer has marked pieces.
+AI_Keys() {
+    HotIf(AI_DigitKeys)
+    Loop 9 {
+        Hotkey(A_Index "", AI_MakePartKey(A_Index), "On")
+        Hotkey("Numpad" A_Index, AI_MakePartKey(A_Index), "On")
+    }
+    HotIf(AI_EnterKey)
+    Hotkey("Enter", AI_Insert, "On")
+    Hotkey("NumpadEnter", AI_Insert, "On")
+    HotIf()
+}
+
+AI_MakePartKey(n) {
+    return (*) => AI_InsertText(AI_PartText(n))
+}
+
+AI_DigitKeys(*) {
+    global AI_Answer
+    return AI_WindowActive() && AI_Answer["parts"].Length > 0
+}
+
+; Not while a button has the focus: there Enter presses that button.
+AI_EnterKey(*) {
+    global AI_Window
+    if !AI_WindowActive()
+        return false
+    try {
+        ctrl := GuiCtrlFromHwnd(ControlGetFocus("ahk_id " AI_Window.Hwnd))
+        return !(ctrl && ctrl.Type = "Button")
+    } catch
+        return true
+}
+
+AI_WindowActive() {
+    global AI_Window
+    if !(AI_Window is Gui)
+        return false
+    try return WinActive("ahk_id " AI_Window.Hwnd) != 0
+    catch
+        return false
+}
+
 ; The answer box: a rich edit control (Msftedit.dll, part of Windows) -
 ; read-only, wrapping, scrolling. It shows the RTF lib\markdown.ahk makes,
 ; and Ctrl+C copies what is selected as RTF and as text, the way Word does.
@@ -551,9 +669,24 @@ AI_AddAnswerBox(gui, options) {
 ; error - as it is. AI_Answer keeps what Copy and Insert hand on.
 AI_ShowAnswer(text, markdown := false) {
     global AI_Answer, AI_Output
-    AI_Answer := markdown ? MD_Render(text, AI_TableRoom()) : MD_RenderPlain(text)
+    parts := [], shown := text
+    if markdown {
+        found := AI_Parts(text)
+        text := found["clean"], shown := found["shown"], parts := found["parts"]
+    }
+    room := AI_TableRoom()
+    AI_Answer := markdown ? MD_Render(text, room) : MD_RenderPlain(text)
     AI_Answer["raw"] := text
+    AI_Answer["parts"] := parts
+    AI_Answer["answer"] := markdown            ; a message or an error is never inserted
     SendMessage(0xB, 0, 0, AI_Output)                  ; WM_SETREDRAW off: one repaint, however long
+    ; With marked pieces the box shows their numbers too; Copy does not.
+    if (parts.Length && AI_PutRtf(AI_Output, MD_Render(shown, room)["rtf"])) {
+        SendMessage(0xB, 1, 0, AI_Output)
+        DllCall("InvalidateRect", "Ptr", AI_Output.Hwnd, "Ptr", 0, "Int", 1)
+        return
+    }
+    AI_Answer["parts"] := []                   ; no numbers on show, so no keys for them
     ; RTF the box can't read in full would show part of the answer, and
     ; Copy would hand on the same; the text as it is shows all of it. (The
     ; box also turns down RTF with no characters in it - an empty answer -
@@ -662,8 +795,39 @@ AI_ResetCopyLabel() {
 
 ; Put the answer back where the text came from - as plain text, typed.
 AI_Insert(*) {
+    AI_InsertText(AI_InsertDefault())
+}
+
+; What Insert & close and Enter type: what is selected in the answer, or
+; else the first marked piece, or else all of it.
+AI_InsertDefault() {
     global AI_Answer
-    text := AI_Answer["text"]
+    if ((selected := AI_SelectedText()) != "")
+        return selected
+    return AI_Answer["parts"].Length ? AI_Answer["parts"][1] : AI_Answer["text"]
+}
+
+AI_PartText(n) {
+    global AI_Answer
+    return n <= AI_Answer["parts"].Length ? AI_Answer["parts"][n] : ""
+}
+
+AI_SelectedText() {
+    global AI_Output
+    range := Buffer(8, 0)
+    SendMessage(0x434, 0, range.Ptr, AI_Output)        ; EM_EXGETSEL
+    count := NumGet(range, 4, "Int") - NumGet(range, 0, "Int")
+    if (count <= 0)
+        return ""
+    buf := Buffer((count + 1) * 2, 0)
+    SendMessage(0x43E, 0, buf.Ptr, AI_Output)          ; EM_GETSELTEXT
+    return Trim(StrReplace(StrGet(buf, "UTF-16"), "`r", "`n"), " `t`n")
+}
+
+AI_InsertText(text) {
+    global AI_Answer, AI_Busy
+    if (AI_Busy || !AI_Answer["answer"] || text = "")
+        return
     AI_HideWindow()
     Sleep(120)                 ; let focus return to the original window
     SendText(text)

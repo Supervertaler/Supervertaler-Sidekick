@@ -8,6 +8,26 @@ This file starts on 2026-09-16. Anything before the entries below is in the git
 history rather than here, because reconstructing it after the fact would be
 guesswork.
 
+## 2026-11-29
+
+### Added
+
+- **Insert only the part you want from an AI answer.** An answer often wraps
+  the text you asked for in "Here's a cleaned-up version:" and an offer of
+  more. Sidekick now asks the model to mark the text that is meant to be
+  pasted, and **Insert & close** types that and nothing else. When the answer
+  offers several versions, each is shown with a number – **[1]**, **[2]** –
+  and pressing that digit inserts it.
+- **Enter inserts.** In the AI answer window, Enter does what **Insert &
+  close** does. Select part of the answer first and Enter types just the
+  selection. The line at the top of the window says which keys do what.
+
+### Fixed
+
+- **An error message can no longer be inserted.** After a failed request,
+  **Insert & close** is greyed, so a provider's error is never typed into
+  your document.
+
 ## 2026-11-19
 
 ### Changed

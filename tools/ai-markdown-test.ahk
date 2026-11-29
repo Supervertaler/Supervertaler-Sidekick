@@ -82,6 +82,66 @@ T_ConvertPhase() {
     T_ClipLayout()
     T_Fuzz()
     T_Scale()
+    T_Parts()
+}
+
+; The <insert> tags: which pieces of an answer the keys insert, and the note
+; that asks the model for them.
+T_Parts() {
+    none := "Here is **bold** and a < b, with no tags."
+    p := AI_Parts(none)
+    T_Check(p["parts"].Length = 0 && p["clean"] == none && p["shown"] == none, "parts: an answer without tags is left exactly as it was")
+
+    md := "Here's a cleaned-up version:`n`n<insert>What is this document about?</insert>`n`n**More formal:**`n<insert>`nCould you clarify what this is about?`n</insert>`n`n**Concise:** <INSERT>What is *this*?</Insert>`n`nLet me know."
+    p := AI_Parts(md)
+    T_Eq(p["parts"].Length, 3, "parts: three marked pieces found")
+    T_Eq(p["parts"][1], "What is this document about?", "parts: the first, without what is around it")
+    T_Eq(p["parts"][2], "Could you clarify what this is about?", "parts: tags on lines of their own")
+    T_Eq(p["parts"][3], "What is this?", "parts: tags in any case, the Markdown marks taken out")
+    T_Check(!InStr(p["clean"], "insert>") && !InStr(p["clean"], "[1]") && InStr(p["clean"], "Let me know."),
+        "parts: Copy's text has no tags and no numbers", p["clean"])
+    T_Check(InStr(p["shown"], "**[1]** What is this document about?") && InStr(p["shown"], "**[3]** What is *this*?")
+        && !InStr(p["shown"], "insert>"), "parts: the box's text has a number before each", p["shown"])
+
+    p := AI_Parts("<insert>Dear Sir,`n`nThank you.`n`nRegards</insert>")
+    T_Eq(p["parts"][1], "Dear Sir,`n`nThank you.`n`nRegards", "parts: several paragraphs stay several paragraphs")
+    T_Check(InStr(p["shown"], "**[1]**`nDear Sir,") = 1, "parts: ... with the number on a line of its own", p["shown"])
+    T_Eq(AI_Parts("<insert>`"Okay`" – Übergröße «δ» 中文 😀</insert>")["parts"][1], "`"Okay`" – Übergröße «δ» 中文 😀",
+        "parts: quotes and non-ASCII text kept as written")
+
+    ; What a model gets wrong.
+    for bad in ["An <insert>unclosed tag", "A stray </insert> here", "<insert></insert> and <insert>  `n </insert>", "</insert>back to front<insert>"] {
+        p := AI_Parts(bad)
+        T_Check(p["parts"].Length = 0 && !InStr(p["clean"], "insert>") && !InStr(p["shown"], "insert>"),
+            "parts: malformed - nothing marked, the tags gone: " T_Esc(bad), p["shown"])
+    }
+    p := AI_Parts("<insert>a <insert>b</insert> c</insert>")
+    T_Check(p["parts"].Length = 1 && p["parts"][1] == "a b" && p["clean"] == "a b c", "parts: a tag inside a tag", p["clean"])
+    eleven := ""
+    Loop 11
+        eleven .= "<insert>v" A_Index "</insert>`n"
+    p := AI_Parts(eleven)
+    T_Check(p["parts"].Length = 9 && p["parts"][9] == "v9" && InStr(p["clean"], "v11") && !InStr(p["clean"], "insert>"),
+        "parts: eleven marked - nine get a key, the rest are still shown")
+
+    ; The note: added to a copy, so Retry does not add it twice.
+    opts := Map("system", "Be brief.", "model", "m")
+    a := AI_SendOptions(opts), b := AI_SendOptions(opts)
+    T_Check(opts["system"] == "Be brief." && a["system"] == b["system"] && InStr(a["system"], "Be brief.`n`n") = 1
+        && InStr(a["system"], "<insert>") && a["model"] = "m", "note: added after the entry's own system prompt, the entry's left alone")
+    T_Check(InStr(AI_SendOptions(Map())["system"], "Your reply") = 1 && InStr(AI_SendOptions("")["system"], "Your reply") = 1,
+        "note: on its own when the entry has no system prompt")
+    T_Check(InStr(AI_BuildBody("anthropic", "m", "p", a, Map("maxtokens", 100, "effort", "")), "between <insert> and"), "note: in the request that is sent")
+
+    ; 100 times anything real: one pass, not one per tag.
+    t0 := A_TickCount
+    p := AI_Parts("<insert>" T_Repeat("word ", 200000))
+    t1 := A_TickCount
+    T_Check(p["parts"].Length = 0 && t1 - t0 < 2000, "parts: 1 MB after an unclosed tag, under 2 s", (t1 - t0) " ms")
+    p := AI_Parts(T_Repeat("<insert>x</insert> and so on. ", 20000))
+    t2 := A_TickCount
+    T_Check(p["parts"].Length = 9 && !InStr(p["clean"], "insert>") && t2 - t1 < 2000, "parts: 20,000 marked pieces, under 2 s", (t2 - t1) " ms")
+    T_Info("parts: 1 MB unclosed " (t1 - t0) " ms; 20,000 pieces " (t2 - t1) " ms")
 }
 
 ; A realistic answer: the δ explanation of 1 Nov, with what models add to it.
@@ -352,6 +412,29 @@ T_WindowPhase() {
         "window: a message shown exactly as it is")
     AI_ShowAnswer("")
     T_Check(AI_Answer["text"] = "" && T_Shown(AI_Output) = "", "window: cleared while thinking")
+    T_Check(!AI_Answer["answer"] && AI_Answer["parts"].Length = 0, "window: ... and nothing there for Enter or a digit to insert")
+
+    ; Marked pieces: numbered in the box, one per key, and not in what Copy takes.
+    tagged := "Here you are:`n`n<insert>What is this?</insert>`n`n**Formal:** <insert>Could you **clarify**?</insert>"
+    AI_ShowAnswer(tagged, true)
+    box := T_Shown(AI_Output)
+    T_Check(AI_Answer["answer"] && AI_Answer["parts"].Length = 2, "window: two marked pieces")
+    T_Check(InStr(box, "[1] What is this?") && InStr(box, "[2] Could you clarify?") && T_Fmt(AI_Output, "[1]")["bold"],
+        "window: shown with their numbers", box)
+    T_Check(!InStr(AI_Answer["text"], "[1]") && !InStr(AI_Answer["text"] AI_Answer["raw"] AI_Answer["rtf"], "insert>")
+        && InStr(AI_Answer["text"], "Could you clarify?"), "window: Copy gets neither numbers nor tags", AI_Answer["text"])
+    T_Eq(AI_InsertDefault(), "What is this?", "window: Enter and Insert type the first piece")
+    T_Eq(AI_PartText(2), "Could you clarify?", "window: 2 types the second")
+    T_Eq(AI_PartText(3), "", "window: 3 types nothing - there is no third")
+    T_Eq(AI_DoneStatus(), "Done.  Enter inserts [1]; 1–2 insert that one.", "window: the status line says which keys")
+    at := InStr(box, "clarify") - 1
+    SendMessage(0xB1, at, at + 7, AI_Output)             ; EM_SETSEL
+    T_Eq(AI_InsertDefault(), "clarify", "window: with text selected in the answer, Enter types the selection")
+    SendMessage(0xB1, 0, 0, AI_Output)
+    T_Eq(AI_InsertDefault(), "What is this?", "window: ... and the first piece again without one")
+    AI_ShowAnswer(msg)
+    T_Check(!AI_Answer["answer"] && AI_Answer["parts"].Length = 0, "window: a message after an answer - nothing to insert")
+    AI_ShowAnswer("")
 
     ; Bigger: the answer takes the room, the buttons stay under it, in a row.
     AI_ShowAnswer(md, true)
@@ -422,7 +505,7 @@ T_SendPhase() {
     md := T_Fixture("ai-markdown-sample.md")
     want := T_Fixture("ai-markdown-sample.txt")
     T_Send(ask, md)
-    T_Check(AI_Status.Value = "Done." && AI_BtnCopy.Enabled && AI_BtnInsert.Enabled, "send: answered", AI_Status.Value)
+    T_Check(AI_Status.Value = "Done.  Enter inserts the whole answer." && AI_BtnCopy.Enabled && AI_BtnInsert.Enabled, "send: answered", AI_Status.Value)
     T_Eq(AI_Answer["text"], want, "send: a Markdown answer, as plain text for Copy and Insert")
     T_Eq(AI_Answer["raw"], md, "send: and as Markdown, for Copy as Markdown")
     T_Eq(T_Visible(T_Shown(AI_Output)), T_Visible(want), "send: and formatted in the box")
@@ -443,6 +526,14 @@ T_SendPhase() {
     T_Send(ask, body, 529)
     T_Eq(AI_Answer["text"], "The API returned status 529.`n`n" body, "send: an error - shown exactly, ** and all")
     T_Check(AI_Status.Value = "Failed." && !T_Fmt(AI_Output, "Overloaded")["bold"], "send: ... and not formatted")
+    T_Check(!AI_BtnInsert.Enabled && !AI_Answer["answer"], "send: ... and not there to insert")
+
+    T_Send(ask, "Sure:`n`n<insert>Colour</insert>`n`nor <insert>Hue</insert>")
+    T_Check(AI_Status.Value = "Done.  Enter inserts [1]; 1–2 insert that one." && AI_BtnInsert.Enabled
+        && AI_InsertDefault() == "Colour" && AI_PartText(2) == "Hue", "send: marked pieces, each with its key", AI_Status.Value)
+    T_Send(ask, body, 529)
+    T_Check(AI_Answer["parts"].Length = 0 && AI_PartText(1) = "" && !AI_BtnInsert.Enabled,
+        "send: an error after that - the pieces of the last answer are gone")
 
     big := ""
     Loop 100
@@ -451,12 +542,12 @@ T_SendPhase() {
     T_Send(ask, big)
     ms := A_TickCount - t0
     T_Info("send: 100 sample answers in one reply, " Round(StrLen(big) / 1024) " KB: asked to shown in " ms " ms")
-    T_Check(AI_Status.Value = "Done." && AI_Answer["text"] == MD_Render(big)["text"]
+    T_Check(InStr(AI_Status.Value, "Done.") = 1 && AI_Answer["text"] == MD_Render(big)["text"]
         && T_Visible(T_Shown(AI_Output)) == T_Visible(AI_Answer["text"]), "send: 100 answers' worth, all shown")
 
     log := FileExist(T_Root "\fake-requests.txt") ? FileRead(T_Root "\fake-requests.txt", "UTF-8") : ""
     StrReplace(log, "`n", , , &lines)
-    T_Eq(lines, 6, "send: the fake provider was asked exactly 6 times")
+    T_Eq(lines, 8, "send: the fake provider was asked exactly 8 times")
     T_Check(!InStr(log, "none"), "send: each time with the key header")
 }
 
