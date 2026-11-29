@@ -12,6 +12,14 @@ guesswork.
 
 ### Added
 
+- **Sidekick tells you when a newer version is out.** An installed Sidekick
+  asks GitHub once a day, a minute after it starts, which release is the
+  latest. If yours is older, the tray menu gets a **Get Sidekick …** entry
+  that opens the download page, and a notification says so once. It downloads
+  and installs nothing itself, and what it sends says nothing about you or
+  your computer. Untick **Check for a new version at start-up** in the tray
+  menu to switch it off. This starts with the first release that has it:
+  older installs do not know to look.
 - **Insert only the part you want from an AI answer.** An answer often wraps
   the text you asked for in "Here's a cleaned-up version:" and an offer of
   more. Sidekick now asks the model to mark the text that is meant to be
@@ -24,6 +32,12 @@ guesswork.
 
 ### Changed
 
+- **No bullets in the starter menu.** Every entry of the menu a new install
+  starts with, and of the Dutch ⇄ English language pack, began with "• ".
+  The main window and the palette never showed them, so they were only
+  clutter in the Library Editor and the classic pop-up menu. Your own menu
+  is not touched: if yours has them and you would rather it did not, take
+  them out in the Library Editor.
 - **The model lists match the Trados and memoQ plugins again.** Gemini 4
   Argon replaces Gemini 3.1 Pro (Preview) as the top Gemini model, under
   Gemini and under OpenRouter, and Claude Haiku 5.5 joins the Claude list

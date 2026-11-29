@@ -73,6 +73,11 @@ rm -rf "$STAGE/.githooks" "$STAGE/.gitignore" "$STAGE/installer" "$STAGE/tools"
 # --- refuse anything that is not meant to ship -------------------------------
 bash "$ROOT/tools/check-stage.sh" "$STAGE"
 
+# --- the version, where the program can read it ------------------------------
+# lib/update.ahk compares this with the latest release on GitHub. Written here
+# and not committed: a git checkout has no version.txt, and so does not check.
+printf '%s\r\n' "$VERSION" > "$STAGE/version.txt"
+
 # --- the runtime, added after the checks: it is a binary, pinned above -------
 mkdir -p "$STAGE/AutoHotkey"
 cp "$AHK_EXE" "$AHK_LICENSE" "$STAGE/AutoHotkey/"

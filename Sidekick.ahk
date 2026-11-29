@@ -31,6 +31,7 @@ Information:
 #Include "lib\shortcuts.ahk"
 #Include "lib\editor.ahk"
 #Include "lib\providers.ahk"
+#Include "lib\update.ahk"
 #Include "lib\expander.ahk"
 ; Generated from data/expansions.json. Optional, because a fresh install has
 ; not written one yet and the script still has to start so the editor can
@@ -148,6 +149,10 @@ RegisterConfiguredHotkeys()
 
 ; And the ones the user made themselves (see lib\shortcuts.ahk).
 RegisterUserShortcuts()
+
+; An installed copy asks, once a day, whether a newer one has been released
+; (see lib\update.ahk). A git checkout has no version and does not.
+UP_Init()
 
 ; Rebuild anything that changes between openings, then show the menu.
 ShowMainMenu(x := unset, y := unset) {
