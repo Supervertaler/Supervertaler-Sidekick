@@ -8,6 +8,21 @@ This file starts on 2026-09-16. Anything before the entries below is in the git
 history rather than here, because reconstructing it after the fact would be
 guesswork.
 
+## 2026-12-04
+
+### Fixed
+
+- **The main window no longer opens huge on a second monitor.** On a laptop
+  set to a high scaling (such as 250%) beside a monitor at a lower one (such
+  as 125%), the window could open with double-size text and run off the edge
+  onto the laptop screen. Windows draws Sidekick at the scaling of whichever
+  monitor it counts the window as being on, and a window hanging over onto the
+  laptop screen was counted as the laptop's. The window now always opens
+  wholly inside the monitor the pointer is on, made smaller if it was sized on
+  a bigger screen, so it is drawn at that monitor's scaling. A window size
+  saved while Windows ran at a different scaling is now converted, rather
+  than reused as it was.
+
 ## 2026-11-29
 
 ### Added

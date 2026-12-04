@@ -26,16 +26,35 @@ Check("saved on the main monitor, pointer on the left one: moves across, pulled 
   MW_PlaceOnPointerMonitor(1200, 100, W, H, -500, 600, BOTH), -1278, 340)
 Check("saved on the monitor the pointer is on: left exactly where it was",
   MW_PlaceOnPointerMonitor(-1597, 300, W, H, -10, 900, BOTH), -1597, 300)
-Check("partly off the edge of the pointer's monitor, as the user left it: not touched",
-  MW_PlaceOnPointerMonitor(1500, 700, W, H, 100, 100, BOTH), 1500, 700)
+Check("partly off the edge of the pointer's monitor: pulled wholly inside it",
+  MW_PlaceOnPointerMonitor(1500, 700, W, H, 100, 100, BOTH), 1282, 494)
 Check("pointer on the taskbar still counts as that monitor",
   MW_PlaceOnPointerMonitor(-1597, 300, W, H, 1200, 1430, BOTH), 323, 60)
 Check("no saved position: centred on the pointer's monitor",
   MW_PlaceOnPointerMonitor("", "", W, H, -500, 600, BOTH), -1599, 367)
 Check("saved on a monitor that is gone: centred on the pointer's monitor",
   MW_PlaceOnPointerMonitor(-1597, 734, W, H, 1000, 500, [MAIN]), 641, 247)
-Check("window bigger than the pointer's monitor: top-left corner stays reachable",
-  MW_PlaceOnPointerMonitor(100, 100, 2400, 1300, -500, 600, BOTH), -1920, 240)
+Check("window bigger than the pointer's monitor: shrunk to its work area",
+  MW_PlaceOnPointerMonitor(100, 100, 2400, 1300, -500, 600, BOTH), -1920, 240, 1920, 1152)
+Check("window bigger than the monitor it is already on: shrunk, not left hanging over",
+  MW_PlaceOnPointerMonitor(0, 0, 3000, 1300, 100, 100, BOTH), 0, 0, 2560, 1300)
+Check("no saved position, window bigger than the monitor: fills its work area",
+  MW_PlaceOnPointerMonitor("", "", 3000, 2000, -500, 600, BOTH), -1920, 240, 1920, 1152)
+
+; The ThinkPad on 4 Dec 2026, as a system-DPI-aware program at 125% sees it:
+; the 2560x1440 BenQ (125%, primary) above the 3840x2400 panel (250%), which
+; therefore shows up as 1920x1200. Before the fix a 2000x2600 window was left
+; overhanging onto the panel; Windows counted it as the panel's and drew it
+; at twice the size, back across the BenQ.
+BENQ  := [0, 0, 2560, 1440, 0, 0, 2560, 1380]
+PANEL := [-537, 1440, 1383, 2640, -537, 1440, 1383, 2580]
+DOCK  := [BENQ, PANEL]
+Check("4 Dec 2026: tall window opened on the BenQ stays on the BenQ",
+  MW_PlaceOnPointerMonitor(0, 200, 2000, 2600, 1000, 500, DOCK), 537, 0, 2000, 1380)
+Check("same window opened on the laptop panel stays on the panel",
+  MW_PlaceOnPointerMonitor(0, 200, 2000, 2600, 0, 2000, DOCK), -537, 1440, 1920, 1140)
+Check("ordinary window moving from the panel to the BenQ keeps its size",
+  MW_PlaceOnPointerMonitor(-400, 1500, 1200, 900, 1000, 500, DOCK), 137, 60, 1200, 900)
 Check("pointer on no monitor, saved position still on one: kept",
   MW_PlaceOnPointerMonitor(100, 100, W, H, 9000, 9000, BOTH), 100, 100)
 Check("pointer on no monitor, nothing saved: left to Windows",
@@ -55,14 +74,20 @@ if !ok
 Say(T_Fails ? T_Fails " failed" : "all passed")
 ExitApp(T_Fails ? 1 : 0)
 
-Check(name, got, wantX, wantY) {
-    global T_Fails
-    if (got[1] = wantX && got[2] = wantY && (got[1] = "") = (wantX = "")) {
+; wantW and wantH default to the size passed in, which these cases leave as
+; W x H; cases that change the size give the size they expect.
+Check(name, got, wantX, wantY, wantW := "", wantH := "") {
+    global T_Fails, W, H
+    if (wantW = "")
+        wantW := W, wantH := H
+    if (got[1] = wantX && got[2] = wantY && (got[1] = "") = (wantX = "")
+        && got[3] = wantW && got[4] = wantH) {
         Say("PASS  " name)
         return
     }
     T_Fails++
-    Say("FAIL  " name ": got " got[1] ", " got[2] " - wanted " wantX ", " wantY)
+    Say("FAIL  " name ": got " got[1] ", " got[2] " " got[3] "x" got[4]
+        . " - wanted " wantX ", " wantY " " wantW "x" wantH)
 }
 
 Say(line) {

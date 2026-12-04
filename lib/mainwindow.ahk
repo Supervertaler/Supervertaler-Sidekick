@@ -1856,6 +1856,17 @@ MW_ShowRestored() {
     w := QT_Int(AI_Ini(SettingsFile(), "Window", "W", ""), 0)
     h := QT_Int(AI_Ini(SettingsFile(), "Window", "H", ""), 0)
 
+    ; The numbers are in the screen pixels of the DPI Sidekick ran at when
+    ; they were saved, which is the main monitor's scaling at the time it
+    ; started. Started with the laptop panel alone at 250% and later beside
+    ; a 125% monitor, the same window is half as many pixels: scale the size
+    ; to match, and drop the position, which belongs to a different layout.
+    dpi := QT_Int(AI_Ini(SettingsFile(), "Window", "DPI", ""), 0)
+    if (dpi > 0 && dpi != A_ScreenDPI) {
+        w := Round(w * A_ScreenDPI / dpi), h := Round(h * A_ScreenDPI / dpi)
+        x := -99999, y := -99999
+    }
+
     ; Gui.Show scales its arguments by the display's DPI while WinGetPos
     ; reports raw pixels, so saving one and restoring through the other makes
     ; the window grow by the scaling factor every time it is reopened - 25%
@@ -1876,7 +1887,8 @@ MW_ShowRestored() {
         x := "", y := ""
 
     ; On the monitor the pointer is on (lib\placement.ahk), which also covers
-    ; a saved position from a monitor that is no longer attached.
+    ; a saved position from a monitor that is no longer attached, and no
+    ; bigger than that monitor.
     pt := Buffer(8, 0)
     DllCall("GetCursorPos", "Ptr", pt)
     pos := MW_PlaceOnPointerMonitor(x, y, w, h, NumGet(pt, 0, "Int"),
@@ -1887,7 +1899,7 @@ MW_ShowRestored() {
     ; activation; 0x16 adds "do not move", for when there is nowhere to put it.
     DllCall("SetWindowPos", "Ptr", MW_Gui.Hwnd, "Ptr", 0
           , "Int", pos[1] = "" ? 0 : pos[1], "Int", pos[2] = "" ? 0 : pos[2]
-          , "Int", w, "Int", h, "UInt", pos[1] = "" ? 0x16 : 0x14)
+          , "Int", pos[3], "Int", pos[4], "UInt", pos[1] = "" ? 0x16 : 0x14)
     MW_Gui.Show()
 }
 
@@ -1907,6 +1919,7 @@ MW_SaveGeometry() {
         IniWrite(y, ini, "Window", "Y")
         IniWrite(w, ini, "Window", "W")
         IniWrite(h, ini, "Window", "H")
+        IniWrite(A_ScreenDPI, ini, "Window", "DPI")
     }
 }
 
