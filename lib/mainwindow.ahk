@@ -1849,7 +1849,7 @@ MW_Hide(*) {
 ; make once rather than every time it opens.
 ; ---------------------------------------------------------------------------
 MW_ShowRestored() {
-    global MW_Gui
+    global MW_Gui, MW_Clips
 
     x := QT_Int(AI_Ini(SettingsFile(), "Window", "X", ""), -99999)
     y := QT_Int(AI_Ini(SettingsFile(), "Window", "Y", ""), -99999)
@@ -1901,6 +1901,20 @@ MW_ShowRestored() {
           , "Int", pos[1] = "" ? 0 : pos[1], "Int", pos[2] = "" ? 0 : pos[2]
           , "Int", pos[3], "Int", pos[4], "UInt", pos[1] = "" ? 0x16 : 0x14)
     MW_Gui.Show()
+
+    ; Then have the clipboard list draw itself again, whole. The Size event
+    ; SetWindowPos raises is an AutoHotkey thread of its own, so it runs
+    ; inside Show(), with the window already on screen, and moves the
+    ; controls under a window that is being drawn. The list's first paint
+    ; was lost in that: it came up blank but for its selected row, with the
+    ; text showing only at the right-hand ends, until the mouse passed over
+    ; the rows. On the first open after Sidekick started it happened every
+    ; time (measured 5 Dec 2026). RedrawWindow without RDW_UPDATENOW only
+    ; marks it for repainting, so nothing is pumped here: see the note on
+    ; WM_SETREDRAW in MW_RenderTranslations. 0x0485 = invalidate, erase,
+    ; the header too (all children), and the frame with its scroll bars.
+    DllCall("RedrawWindow", "Ptr", MW_Clips.Hwnd, "Ptr", 0, "Ptr", 0,
+            "UInt", 0x0485)
 }
 
 MW_SaveGeometry() {

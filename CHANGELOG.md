@@ -8,6 +8,17 @@ This file starts on 2026-09-16. Anything before the entries below is in the git
 history rather than here, because reconstructing it after the fact would be
 guesswork.
 
+## 2026-12-05
+
+### Fixed
+
+- **The Clipboard list is drawn in full when the window opens.** The first
+  time the main window opened after Sidekick started, the list came up mostly
+  blank: only the selected row was drawn, the other rows showed just the
+  right-hand ends of their text, and the rest appeared only as the mouse
+  passed over them. The list is now redrawn whole each time the window
+  appears.
+
 ## 2026-12-04
 
 ### Fixed
