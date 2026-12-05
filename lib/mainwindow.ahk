@@ -609,11 +609,38 @@ MW_RefreshClips(force := false) {
 
     MW_Clips.ModifyCol(1, 24)
     MW_Clips.ModifyCol(2, 64)
-    MW_Clips.ModifyCol(3, 330)
+    MW_FitTextCol()
     MW_Clips.Opt("+Redraw")
 
     if (MW_Shown.Length > 0)
         MW_Clips.Modify(1, "Select Focus")
+}
+
+; The Text column takes whatever width the list has left: its client width,
+; which already leaves out the vertical scroll bar when there is one, less the
+; two columns before it. In pixels throughout, through the ListView messages,
+; so no DPI scaling comes between the measurement and the setting. Until
+; 5 Dec 2026 the width was worked out from the control size: inner - 100 on a
+; resize, which overran the list by a few pixels whenever the vertical scroll
+; bar was showing and so gave it a horizontal one too; and 330 whenever the
+; history changed, which left the column narrower than the list after every
+; new clip until the next resize. ("AutoHdr" is no use here: it sizes the
+; column to the longest clip, not to the space left.)
+;
+; user32's SendMessage, not AutoHotkey's: this runs in the middle of a layout,
+; and AutoHotkey's SendMessage pumps the message queue (see the WM_SETREDRAW
+; note in MW_RenderTranslations). To a window of this same thread, user32's
+; calls the ListView straight away and pumps nothing.
+MW_FitTextCol() {
+    global MW_Clips
+    lv := MW_Clips.Hwnd
+    rc := Buffer(16, 0)
+    DllCall("GetClientRect", "Ptr", lv, "Ptr", rc)
+    w := NumGet(rc, 8, "Int")
+    w -= DllCall("SendMessage", "Ptr", lv, "UInt", 0x101D, "Ptr", 0, "Ptr", 0, "Ptr")
+    w -= DllCall("SendMessage", "Ptr", lv, "UInt", 0x101D, "Ptr", 1, "Ptr", 0, "Ptr")
+    if (w > 40)                                 ; 0x101D/E: LVM_GET/SETCOLUMNWIDTH
+        DllCall("SendMessage", "Ptr", lv, "UInt", 0x101E, "Ptr", 2, "Ptr", w, "Ptr")
 }
 
 ; This pane shows a different subset of the same history than the standalone
@@ -1974,7 +2001,7 @@ MW_OnSize(thisGui, minMax, width, height) {
 
         ; Tab 1
         MW_Clips.Move(, , inner, h - 34)
-        MW_Clips.ModifyCol(3, inner - 100)
+        MW_FitTextCol()
 
         ; Tab 2: source box and language row are fixed height, the results
         ; list takes whatever is left.

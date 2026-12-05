@@ -18,6 +18,10 @@ guesswork.
   right-hand ends of their text, and the rest appeared only as the mouse
   passed over them. The list is now redrawn whole each time the window
   appears.
+- **The Clipboard list's Text column fits the list.** It ran a few pixels
+  past the edge, which gave the list a horizontal scroll bar it had no use
+  for, and after every new clip it shrank to a fixed width until the window
+  was resized. It now always takes exactly the width the list has left.
 
 ## 2026-12-04
 
