@@ -91,12 +91,45 @@ EX_EscapeText(t) {
 ; an argument to EX_Expand and needs string-literal escaping instead.
 EX_EscapeArg(t) {
     t := StrReplace(t, "``", "````")
-    t := StrReplace(t, '"', '""')
+    t := StrReplace(t, '"', '``"')     ; v2 has no "" escape
     t := StrReplace(t, "`r`n", "`n")
     t := StrReplace(t, "`r", "`n")
     t := StrReplace(t, "`n", "``n")
     t := StrReplace(t, "`t", "``t")
+    t := StrReplace(t, ";", "``;")      ; " ;" would start a comment
     return t
+}
+
+; ---------------------------------------------------------------------------
+; Typed or pasted
+;
+; An ordinary hotstring types its replacement as keystrokes. For a word or a
+; short phrase that is ideal: it is instant, leaves the clipboard alone, and
+; AutoHotkey matches the capitals you typed (teh -> the, Teh -> The). For a
+; long or multi-line text it is not: hundreds of keystrokes, with Shift and
+; AltGr pressed and released around every capital, colon and euro sign, and a
+; window that falls behind drops or scrambles them (see lib/paste.ahk). Those
+; are pasted instead, in one go. A pasted expansion does not copy the capitals
+; you typed: "ESTT" gives the text as stored.
+; ---------------------------------------------------------------------------
+EX_PASTE_ABOVE := 30        ; characters; anything longer is pasted
+
+EX_ShouldPaste(text) {
+    global EX_PASTE_ABOVE
+    return InStr(text, "`n") || InStr(text, "`r") || StrLen(text) > EX_PASTE_ABOVE
+}
+
+; Puts an expansion into the focused window, then the character that ended
+; the abbreviation (a space, Enter, a full stop...) unless the entry swallows
+; it. Called from the generated hotstrings and from EX_Expand.
+EX_Insert(text, omitEnd := false) {
+    endChar := omitEnd ? "" : A_EndChar
+    if (text != "") {
+        if !(EX_ShouldPaste(text) && SK_PasteText(text) != "")
+            SendText(text)              ; short, or the clipboard is locked
+    }
+    if (endChar != "")
+        SendText(endChar)
 }
 
 ; {date}, {time} and {clipboard} are worked out as you type, so those entries
@@ -123,6 +156,7 @@ EX_Generate() {
     lines := []
     lines.Push("; Generated from data/expansions.json — do not edit by hand.")
     lines.Push("; Anything changed here is lost the next time it is written.")
+    lines.Push(EX_GEN_STAMP)
     lines.Push("")
 
     skipped := []
@@ -146,11 +180,16 @@ EX_Generate() {
         }
         seen[key] := true
 
+        omit := InStr(opts, "O") ? "true" : "false"
         if EX_IsDynamic(e["text"]) {
             lines.Push(":" opts ":" trigger "::")
             lines.Push("{")
-            lines.Push('    EX_Expand("' EX_EscapeArg(e["text"]) '")')
+            lines.Push('    EX_Expand("' EX_EscapeArg(e["text"]) '", ' omit ')')
             lines.Push("}")
+        } else if EX_ShouldPaste(e["text"]) {
+            ; X: run the line rather than type it.
+            lines.Push(":X" opts ":" trigger '::EX_Insert("'
+                     . EX_EscapeArg(e["text"]) '", ' omit ')')
         } else {
             lines.Push(":" opts ":" trigger "::" EX_EscapeText(e["text"]))
         }
@@ -182,7 +221,7 @@ EX_Join(lines) {
 ; ---------------------------------------------------------------------------
 ; The dynamic ones, worked out at the moment of typing.
 ; ---------------------------------------------------------------------------
-EX_Expand(template) {
+EX_Expand(template, omitEnd := false) {
     text := template
 
     while RegExMatch(text, "\{date(?::([^}]*))?\}", &m) {
@@ -196,7 +235,7 @@ EX_Expand(template) {
     if InStr(text, "{clipboard}")
         text := StrReplace(text, "{clipboard}", A_Clipboard)
 
-    SendText(text)
+    EX_Insert(text, omitEnd)
 }
 
 ; ---------------------------------------------------------------------------
@@ -221,12 +260,24 @@ EX_EnsureFresh() {
     Reload()
 }
 
+; Written into the generated file. A file written by an older generator
+; lacks it and is rewritten at the next start, so a change in how expansions
+; are generated reaches existing installs without anyone editing an entry.
+EX_GEN_STAMP := "; generator: 2 (long and multi-line expansions are pasted)"
+
 EX_Stale() {
+    global EX_GEN_STAMP
     if !FileExist(EX_GenPath())
         return true
-    try
-        return FileGetTime(EX_Path(), "M") > FileGetTime(EX_GenPath(), "M")
-    catch
+    try {
+        if (FileGetTime(EX_Path(), "M") > FileGetTime(EX_GenPath(), "M"))
+            return true
+        ; The stamp is on line 3; read only the start of the file.
+        f := FileOpen(EX_GenPath(), "r", "UTF-8")
+        head := f.Read(400)
+        f.Close()
+        return !InStr(head, EX_GEN_STAMP)
+    } catch
         return false
 }
 

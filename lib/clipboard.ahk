@@ -82,6 +82,11 @@ CB_OnChange(dataType) {
     if (!CB_Enabled || dataType != 1)      ; 1 = text
         return
 
+    ; Marked by whoever put it there as not to be recorded: an expansion
+    ; being pasted (lib/paste.ahk), or a password manager's copy.
+    if SK_ClipboardIsExcluded()
+        return
+
     if CB_CapturePaused()
         return
 

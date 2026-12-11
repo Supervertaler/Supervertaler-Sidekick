@@ -8,6 +8,30 @@ This file starts on 2026-09-16. Anything before the entries below is in the git
 history rather than here, because reconstructing it after the fact would be
 guesswork.
 
+## 2026-12-11
+
+### Fixed
+
+- **Long text expansions no longer come out garbled.** An expansion was
+  typed as keystrokes, hundreds of them for a long one, with Shift and AltGr
+  pressed and released around every capital, colon and euro sign. A program
+  that fell behind on that stream, such as Notepad in Windows 11, dropped
+  letters, lost capitals, put line breaks in the wrong place and typed "4"
+  for "€". Expansions longer than 30 characters, and any with a line break,
+  are now pasted in one go instead. Your clipboard is put back afterwards,
+  also if something goes wrong, and is left alone if you copy something
+  yourself in the meantime. The pasted text is kept out of the Clipboard list
+  and out of Windows clipboard history (Win+V). Short expansions are still
+  typed, so they still match the capitals you type (teh, Teh, TEH). A long
+  one is pasted exactly as stored.
+- **Expansions with {date}, {time} or {clipboard} keep the space (or other
+  character) you typed to end the abbreviation.**
+- **An expansion with {date}, {time} or {clipboard} and a double quote or
+  " ;" in its text no longer stops all expansions from loading.**
+
+The first start after this update rewrites the expansions file once, so the
+change applies to the expansions you already have.
+
 ## 2026-12-05
 
 ### Fixed

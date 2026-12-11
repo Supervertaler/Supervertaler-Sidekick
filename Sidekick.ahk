@@ -33,6 +33,7 @@ Information:
 #Include "lib\providers.ahk"
 #Include "lib\update.ahk"
 #Include "lib\about.ahk"
+#Include "lib\paste.ahk"
 #Include "lib\expander.ahk"
 ; Generated from data/expansions.json. Optional, because a fresh install has
 ; not written one yet and the script still has to start so the editor can
