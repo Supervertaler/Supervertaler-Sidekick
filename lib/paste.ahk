@@ -69,12 +69,16 @@ SK_PasteText(text, waitMs := 2000) {
         if DllCall("EmptyClipboard") {
             ; NULL data = delayed rendering: Windows sends WM_RENDERFORMAT
             ; when someone reads CF_UNICODETEXT (or CF_TEXT, derived from it).
-            ok := DllCall("SetClipboardData", "UInt", 13, "Ptr", 0, "Ptr") != 0
+            ; Its return value is NULL even on success (it returns the data
+            ; handle, and there is none), so success is checked below.
+            DllCall("SetClipboardData", "UInt", 13, "Ptr", 0, "Ptr")
             hEx := SK_GlobalBytes(4)
             if (hEx && !DllCall("SetClipboardData", "UInt", SK_ExcludeFormat(), "Ptr", hEx, "Ptr"))
                 DllCall("GlobalFree", "Ptr", hEx)
             DllCall("CloseClipboard")
             isOpen := false
+            ok := DllCall("IsClipboardFormatAvailable", "UInt", 13)
+                && DllCall("GetClipboardOwner", "Ptr") = hwnd
 
             if ok {
                 ; The hotstring's thread starts out uninterruptible; the
