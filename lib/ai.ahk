@@ -142,7 +142,9 @@ SettingsFile() {
 ; instead of an error. The same table as Supervertaler for Trados's
 ; (LlmModels.RetiredModels in Plugin Core, 215, 17 Dec 2026); a copy, as the
 ; short list is, so change it when that one changes. Models that were only
-; superseded and still answer are not here. A local Ollama or a custom
+; superseded and still answer are not here, nor is Gemini 3.5 Flash: Google
+; routes it to 3.6 Flash, but the plugins send 3.5 a low thinking level that
+; 3.6 has none of (core 5a1d7ed, Michael 17 Dec). A local Ollama or a custom
 ; endpoint names its models as it likes and is never touched.
 ;
 ; The free Qwen 3.8 27B that OpenRouter withdrew has no replacement: moving it
@@ -158,7 +160,6 @@ AI_RetiredModels() {
             "gemini-2.5-pro", "gemini-3.8-flash",
             "gemini-2.5-flash", "gemini-3.5-flash-lite",
             "gemini-4-argon", "gemini-4-carbon",
-            "gemini-3.5-flash", "gemini-3.6-flash",
             "gemini-3.7-flash", "gemini-3.8-flash",
             "gemini-3-flash-preview", "gemini-3.6-flash",
             "google/gemini-2.5-pro", "google/gemini-3.8-flash",

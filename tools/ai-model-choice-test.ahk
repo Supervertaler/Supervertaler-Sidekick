@@ -437,6 +437,8 @@ T_SendPhase() {
     IniWrite("gemini-4-argon", SettingsFile(), "AI", "Model")
     T_Eq(T_Send(ask), "fake gemini #9 | model gemini-4-carbon | x-goog-api-key " StrLen(KG),
         "send: and so does one saved in settings.ini")
+    T_Eq(AI_CurrentModel("gemini", "gemini-3.5-flash"), "gemini-3.5-flash",
+        "send: Gemini 3.5 Flash is not moved to 3.6 Flash (as in the plugins)")
     T_Eq(AI_CurrentModel("ollama", "gpt-4o") "|" AI_CurrentModel("custom", "mistral-large-latest"),
         "gpt-4o|mistral-large-latest", "send: a local or custom server's own model names are left alone")
     retired["provider"] := "openrouter", retired["model"] := "qwen/qwen3.8-27b:free"
