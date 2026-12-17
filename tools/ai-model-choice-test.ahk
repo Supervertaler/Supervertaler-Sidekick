@@ -94,7 +94,7 @@ T_Shows() {
     T_Eq(PR_AIModel.Text, "", "shows: a blank model as blank")
     T_Eq(T_Cue(PR_AIModel), "default: claude-sonnet-5-5", "shows: the empty box says which default blank means")
     T_Eq(AI_Config()["model"], "claude-sonnet-5-5", "shows: which is the one AI actions use")
-    T_Check(T_Cue(PR_Rows["openai"]["model"]) == "default: gpt-6.1-sol" && T_Cue(PR_Rows["gemini"]["model"]) == "default: gemini-3.8-flash"
+    T_Check(T_Cue(PR_Rows["openai"]["model"]) == "default: gpt-6.2-sol" && T_Cue(PR_Rows["gemini"]["model"]) == "default: gemini-3.8-flash"
         && T_Cue(PR_Rows["ollama"]["model"]) == "default: llama3.1", "shows: each engine's empty model box says its default too",
         T_Cue(PR_Rows["openai"]["model"]) " | " T_Cue(PR_Rows["gemini"]["model"]) " | " T_Cue(PR_Rows["ollama"]["model"]))
     T_Eq(T_Cue(PR_Rows["custom"]["model"]), "", "shows: ... and nothing where there is no default, the custom endpoint")
@@ -148,11 +148,11 @@ T_Lists() {
     T_Choose("gemini")
     T_Eq(PR_AIModel.Text, "", "lists: another provider starts blank, at its default")
     T_Eq(T_Cue(PR_AIModel), "default: gemini-3.8-flash", "lists: and the box says which")
-    short := "gemini-3.8-flash|gemini-3.5-flash-lite|gemini-4-argon"
+    short := "gemini-3.8-flash|gemini-3.5-flash-lite|gemini-4-carbon"
     T_Eq(T_Items(PR_AIModel), short, "lists: that provider's short list")
     T_Eq(PR_Status.Value, "Click Save to use Gemini for AI menu actions.", "lists: says what Save will do")
 
-    PR_Fetched["gemini"] := ["gemini-3.8-flash", "gemini-4-neon", "GEMINI-4-ARGON", "gemini-2.5-flash"]
+    PR_Fetched["gemini"] := ["gemini-3.8-flash", "gemini-4-neon", "GEMINI-4-CARBON", "gemini-2.5-flash"]
     PR_AIModel.Text := "acme-tuned-gemini"
     PR_AllModels.Value := 1
     PR_FillAll()
@@ -209,9 +209,9 @@ T_Save() {
     T_Eq(PR_AIModel.Text, "gpt-6.1-sol", "save: shown again next time")
     PR_AIModel.Text := ""
     PR_Save()
-    T_Check(InStr(PR_Status.Value, " AI menu actions now use OpenAI, its default model, gpt-6.1-sol."), "save: blank, said as the default", PR_Status.Value)
+    T_Check(InStr(PR_Status.Value, " AI menu actions now use OpenAI, its default model, gpt-6.2-sol."), "save: blank, said as the default", PR_Status.Value)
     T_Eq(IniRead(SettingsFile(), "AI", "Model"), "", "save: written blank")
-    T_Eq(AI_Config()["model"], "gpt-6.1-sol", "save: AI actions use the default")
+    T_Eq(AI_Config()["model"], "gpt-6.2-sol", "save: AI actions use the default")
     PR_Close()
 
     ; Nothing changed: nothing said, [AI] not written.
@@ -414,7 +414,7 @@ T_SendPhase() {
     PR_AIModel.Text := ""
     PR_Save()
     PR_Close()
-    T_Eq(T_Send(ask), "fake openai #6 | model gpt-6.1-sol | authorization " StrLen("Bearer " KO),
+    T_Eq(T_Send(ask), "fake openai #6 | model gpt-6.2-sol | authorization " StrLen("Bearer " KO),
         "send: blank in the window, the provider's default")
 
     ; Past the window, by hand: a provider with no key, then one whose key
@@ -428,9 +428,25 @@ T_SendPhase() {
     T_Eq(T_Send(ask), "fake gemini #7 | model gemini-3.8-flash | x-goog-api-key " StrLen(KG),
         "send: with a key, Gemini - and nothing was sent in between")
 
+    ; A model its provider has retired goes out as the replacement (the same
+    ; table as Supervertaler for Trados's); a withdrawn one goes nowhere.
+    retired := Map("kind", "ai", "label", "Acme", "prompt", "Check PROJ-001.", "selection", "no")
+    retired["provider"] := "openai", retired["model"] := "GPT-4o"
+    T_Eq(T_Send(HandlerAI(retired)), "fake openai #8 | model gpt-6-luna | authorization " StrLen("Bearer " KO),
+        "send: a retired model, however written, goes out as its replacement")
+    IniWrite("gemini-4-argon", SettingsFile(), "AI", "Model")
+    T_Eq(T_Send(ask), "fake gemini #9 | model gemini-4-carbon | x-goog-api-key " StrLen(KG),
+        "send: and so does one saved in settings.ini")
+    T_Eq(AI_CurrentModel("ollama", "gpt-4o") "|" AI_CurrentModel("custom", "mistral-large-latest"),
+        "gpt-4o|mistral-large-latest", "send: a local or custom server's own model names are left alone")
+    retired["provider"] := "openrouter", retired["model"] := "qwen/qwen3.8-27b:free"
+    T_Eq(T_Send(HandlerAI(retired)), "OpenRouter has withdrawn the free Qwen 3.8 27B model (qwen/qwen3.8-27b:free). "
+        . "It is no longer available: choose another model under Settings, AI providers.",
+        "send: the withdrawn free Qwen fails saying what to do, and is not moved to the paid one")
+
     log := FileExist(T_Root "\fake-requests.txt") ? FileRead(T_Root "\fake-requests.txt", "UTF-8") : ""
     StrReplace(log, "`n", , , &lines)
-    T_Eq(lines, 7, "send: the fake provider was asked exactly 7 times")
+    T_Eq(lines, 9, "send: the fake provider was asked exactly 9 times")
 }
 
 ; Every provider points at the fake one. AI_ProvidersReload (Save does it)

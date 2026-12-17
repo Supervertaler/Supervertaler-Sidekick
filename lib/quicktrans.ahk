@@ -229,7 +229,10 @@ QT_BuildRequest(engine, text, srcCode, tgtCode) {
     providers := AI_Providers()
     p := providers[id]
     ; Per-engine model override lives in [QuickTrans], e.g. openai_model=.
-    model := QT_Model(id, p["default_model"])
+    model := AI_CurrentModel(id, QT_Model(id, p["default_model"]))
+    withdrawn := AI_WithdrawnNotice(id, model)
+    if (withdrawn != "")
+        throw Error(withdrawn)
     ; A custom endpoint has no default worth guessing at, so say so rather
     ; than sending an empty model name and getting a puzzling error back.
     if (model = "")

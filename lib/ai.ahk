@@ -86,7 +86,7 @@ AI_Providers() {
             "needs_key",    true
         ),
         "openai", AI_OpenAIShaped("OpenAI",
-                                  "https://api.openai.com/v1", "gpt-6.1-sol"),
+                                  "https://api.openai.com/v1", "gpt-6.2-sol"),
         ; Gemini names the model in the URL rather than the body, so its entry
         ; carries a {model} placeholder that the caller fills in.
         "gemini", Map(
@@ -108,7 +108,7 @@ AI_Providers() {
                                       "mistral-small-latest"),
         "deepseek",   AI_OpenAIShaped("DeepSeek",
                                       "https://api.deepseek.com/v1",
-                                      "deepseek-v4-flash"),
+                                      "deepseek-flash"),
         "openrouter", AI_OpenAIShaped("OpenRouter",
                                       "https://openrouter.ai/api/v1",
                                       "anthropic/claude-sonnet-5.5"),
@@ -132,6 +132,73 @@ AI_ProvidersReload() {
 
 SettingsFile() {
     return A_ScriptDir "\settings.ini"
+}
+
+; ---------------------------------------------------------------------------
+; Retired and withdrawn models.
+;
+; A model its provider has shut down, or now routes elsewhere, goes to the
+; provider's named replacement, so a model saved long ago gets an answer
+; instead of an error. The same table as Supervertaler for Trados's
+; (LlmModels.RetiredModels in Plugin Core, 215, 17 Dec 2026); a copy, as the
+; short list is, so change it when that one changes. Models that were only
+; superseded and still answer are not here. A local Ollama or a custom
+; endpoint names its models as it likes and is never touched.
+;
+; The free Qwen 3.8 27B that OpenRouter withdrew has no replacement: moving it
+; to the paid route of the same model would cost money nobody agreed to
+; (Michael, 17 Dec 2026). A request for it fails, saying to choose another.
+; ---------------------------------------------------------------------------
+AI_RetiredModels() {
+    static m := 0
+    if !IsObject(m) {
+        m := Map()
+        m.CaseSense := false
+        m.Set(
+            "gemini-2.5-pro", "gemini-3.8-flash",
+            "gemini-2.5-flash", "gemini-3.5-flash-lite",
+            "gemini-4-argon", "gemini-4-carbon",
+            "gemini-3.5-flash", "gemini-3.6-flash",
+            "gemini-3.7-flash", "gemini-3.8-flash",
+            "gemini-3-flash-preview", "gemini-3.6-flash",
+            "google/gemini-2.5-pro", "google/gemini-3.8-flash",
+            "google/gemini-2.5-flash", "google/gemini-3.5-flash-lite",
+            "google/gemini-4-argon", "google/gemini-4-carbon",
+            "gpt-5", "gpt-6.2-sol",
+            "gpt-5-mini", "gpt-6.1-terra",
+            "o4-mini", "gpt-5.6-terra",
+            "gpt-4.1", "gpt-6-luna",
+            "gpt-4.1-mini", "gpt-6-luna",
+            "gpt-4o", "gpt-6-luna",
+            "gpt-4o-mini", "gpt-6-luna",
+            "claude-sonnet-4-5", "claude-sonnet-5-5",
+            "claude-sonnet-4-5-20250929", "claude-sonnet-5-5",
+            "claude-opus-4-5", "claude-opus-5-5",
+            "claude-opus-4-5-20251101", "claude-opus-5-5",
+            "deepseek-v4-flash", "deepseek-flash",
+            "mistral-large-latest", "mistral-large")
+    }
+    return m
+}
+
+; The model to send: the replacement of a retired one, else the model as given.
+AI_CurrentModel(provider, model) {
+    if (model = "" || provider = "ollama" || provider = "custom")
+        return model
+    r := AI_RetiredModels()
+    t := Trim(model)
+    return r.Has(t) ? r[t] : model
+}
+
+; Why a withdrawn model can't be used and what to do, or "" when it can.
+AI_WithdrawnNotice(provider, model) {
+    if (provider = "ollama" || provider = "custom")
+        return ""
+    if (Trim(model) = "qwen/qwen3.8-27b:free")
+        return "OpenRouter has withdrawn the free Qwen 3.8 27B model "
+             . "(qwen/qwen3.8-27b:free). It is no longer available: choose "
+             . "another model under Settings, AI providers."
+    return ""
 }
 
 ; ---------------------------------------------------------------------------
@@ -263,6 +330,12 @@ AI_Start(promptText, opts) {
     model := GetKey(opts, "model", "")
     if (model = "")
         model := (provider = cfg["provider"]) ? cfg["model"] : p["default_model"]
+    model := AI_CurrentModel(provider, model)
+    withdrawn := AI_WithdrawnNotice(provider, model)
+    if (withdrawn != "") {
+        AI_Fail(withdrawn)
+        return
+    }
 
     key := cfg["key"]
     problem := cfg["keyproblem"]

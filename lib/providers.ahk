@@ -41,7 +41,7 @@ global PR_NoteColour := "cA0400A"
 ; The short list.
 ;
 ; Supervertaler for Trados's own, copied from core/src/LlmModels.cs in the
-; Supervertaler-Plugin-Core repository on 2026-11-29, so that the two products
+; Supervertaler-Plugin-Core repository on 2026-12-17 (Trados 215), so that the two products
 ; recommend the same models. It is a copy, not a link — Sidekick runs without
 ; either plugin installed — so when that list changes, change this one.
 ; Same order as there; the verdict shows on the status line when a model is
@@ -61,54 +61,54 @@ PR_ShortList(id) {
                 . "($8/$40), at double Opus pricing, for when cost is secondary"]
         ],
         "openai", [
-            ["gpt-6-astra", "GPT-6 Astra – premium ($10/$50 per 1M tokens): "
+            ["gpt-6.3-astra", "GPT-6.3 Astra – premium ($8/$40 per 1M tokens): "
                 . "OpenAI's most capable"],
-            ["gpt-6.1-sol", "GPT-6.1 Sol – recommended: close to Astra's "
-                . "quality at a fifth of its price ($2/$10)"],
+            ["gpt-6.2-sol", "GPT-6.2 Sol – recommended: OpenAI's balance of "
+                . "quality and cost ($2/$10)"],
             ["gpt-6-luna", "GPT-6 Luna – budget ($0.10/$0.50): for "
                 . "high-volume work where cost matters most"]
         ],
         "gemini", [
             ["gemini-3.8-flash", "Gemini 3.8 Flash – recommended: strong "
-                . "quality at $0.75/$3.75 per 1M tokens"],
+                . "quality at $0.75/$3.75 per 1M tokens ($1.50/$7.50 from "
+                . "January 2027)"],
             ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite – budget "
                 . "($0.30/$2.50): for high-volume work"],
-            ["gemini-4-argon", "Gemini 4 Argon – top quality: Google's most "
-                . "capable, $4/$20 per 1M tokens ($2/$10 until 30 Nov 2026)"]
+            ["gemini-4-carbon", "Gemini 4 Carbon – top quality: Google's "
+                . "strongest reasoning, $4/$20 per 1M tokens"]
         ],
         "mistral", [
-            ["mistral-large-latest", "Mistral Large – flagship, best quality"],
-            ["mistral-small-latest", "Mistral Small – fast and cheap"]
+            ["mistral-large", "Mistral Large – flagship, best quality "
+                . "($0.70/$2.10)"],
+            ["mistral-small-latest", "Mistral Small – fast and cheap "
+                . "($0.15/$0.60)"]
         ],
         "deepseek", [
             ["deepseek-v4-pro", "DeepSeek V4 Pro – flagship: strong "
                 . "reasoning and multilingual quality"],
-            ["deepseek-v4-flash", "DeepSeek V4 Flash – fast and cheap"]
+            ["deepseek-flash", "DeepSeek Flash (V4.1) – fast and cheap"]
         ],
         "openrouter", [
             ["anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5 – recommended"],
             ["anthropic/claude-opus-5.5", "Claude Opus 5.5 – premium"],
             ["anthropic/claude-fable-5.2", "Claude Fable 5.2 – most capable, "
                 . "at double Opus pricing"],
-            ["openai/gpt-6-astra", "GPT-6 Astra – OpenAI's most capable"],
-            ["openai/gpt-6.1-sol", "GPT-6.1 Sol – close to Astra at a fifth "
-                . "of the price"],
+            ["openai/gpt-6.3-astra", "GPT-6.3 Astra – OpenAI's most capable"],
+            ["openai/gpt-6.2-sol", "GPT-6.2 Sol – OpenAI's balance of "
+                . "quality and cost"],
             ["openai/gpt-6-luna", "GPT-6 Luna – OpenAI's cheapest"],
             ["google/gemini-3.8-flash", "Gemini 3.8 Flash – strong quality at "
                 . "low cost"],
-            ["google/gemini-4-argon", "Gemini 4 Argon – Google's most "
-                . "capable"],
+            ["google/gemini-4-carbon", "Gemini 4 Carbon – Google's strongest "
+                . "reasoning"],
             ["google/gemma-4-31b-it", "Gemma 4 31B – open weights, strong "
                 . "multilingual quality"],
             ["google/gemma-4-26b-a4b-it", "Gemma 4 26B MoE – near-31B quality "
                 . "for less"],
             ["mistralai/mistral-small-2603", "Mistral Small 4 – very fast and "
                 . "cheap"],
-            ["qwen/qwen3.8-27b:free", "Qwen 3.8 27B (free) – rate-limited, "
-                . "and free providers may keep what you send: not for "
-                . "confidential work"],
             ["deepseek/deepseek-v4-pro", "DeepSeek V4 Pro – flagship"],
-            ["deepseek/deepseek-v4-flash", "DeepSeek V4 Flash – fast and "
+            ["deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash – fast and "
                 . "cheap"]
         ],
         ; Suggestions only: a local server can run what has been pulled onto

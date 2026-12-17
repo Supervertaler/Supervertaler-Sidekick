@@ -8,6 +8,19 @@ This file starts on 2026-09-16. Anything before the entries below is in the git
 history rather than here, because reconstructing it after the fact would be
 guesswork.
 
+## 2026-12-17
+
+### Changed
+
+- **The AI model lists offer the providers' current models, and a retired
+  model moves to its replacement.** GPT-6.3 Astra and GPT-6.2 Sol (now the
+  OpenAI default) replace GPT-6 Astra and 6.1 Sol, Gemini 4 Carbon replaces
+  Gemini 4 Argon, Mistral Large uses Mistral's current name, and DeepSeek's
+  default is DeepSeek Flash. A saved model its provider has switched off,
+  such as GPT-4o or Gemini 2.5 Pro, is sent as the provider's replacement.
+  OpenRouter has withdrawn the free Qwen 3.8: asking it now says to choose
+  another model, rather than moving you to the paid one.
+
 ## 2026-12-11
 
 ### Fixed
