@@ -82,7 +82,7 @@ T_Shows() {
     IniWrite("claude-sonnet-5", SettingsFile(), "AI", "Model")
     PR_Build()
     T_Eq(PR_AIUse.Text, "Claude (Anthropic)", "shows: the provider settings.ini names")
-    T_Eq(PR_AIModel.Text, "claude-sonnet-5", "shows: a model typed by hand, on no list, as it is - not the list's claude-sonnet-5-5")
+    T_Eq(PR_AIModel.Text, "claude-sonnet-5", "shows: a model typed by hand, on no list, as it is - not the list's claude-sonnet-5-6")
     T_Eq(T_Items(PR_AIUse), "Claude (Anthropic)|OpenAI|Gemini|Mistral|DeepSeek|OpenRouter", "shows: the six providers that answer with a key")
     T_Eq(T_Items(PR_AIModel), T_Items(PR_Rows["anthropic"]["model"]), "shows: the same model list as the Claude row")
     T_Eq(PR_Status.Value, "Each model list starts with the few worth recommending. Models, or Show all models, adds "
@@ -92,8 +92,8 @@ T_Shows() {
     IniWrite("", SettingsFile(), "AI", "Model")
     PR_Build()
     T_Eq(PR_AIModel.Text, "", "shows: a blank model as blank")
-    T_Eq(T_Cue(PR_AIModel), "default: claude-sonnet-5-5", "shows: the empty box says which default blank means")
-    T_Eq(AI_Config()["model"], "claude-sonnet-5-5", "shows: which is the one AI actions use")
+    T_Eq(T_Cue(PR_AIModel), "default: claude-sonnet-5-6", "shows: the empty box says which default blank means")
+    T_Eq(AI_Config()["model"], "claude-sonnet-5-6", "shows: which is the one AI actions use")
     T_Check(T_Cue(PR_Rows["openai"]["model"]) == "default: gpt-6.2-sol" && T_Cue(PR_Rows["gemini"]["model"]) == "default: gemini-3.8-flash"
         && T_Cue(PR_Rows["ollama"]["model"]) == "default: llama3.1", "shows: each engine's empty model box says its default too",
         T_Cue(PR_Rows["openai"]["model"]) " | " T_Cue(PR_Rows["gemini"]["model"]) " | " T_Cue(PR_Rows["ollama"]["model"]))
@@ -164,10 +164,10 @@ T_Lists() {
     T_Eq(T_Items(PR_AIModel), short, "lists: unticked, the short list again")
 
     T_Choose("anthropic")
-    T_Eq(T_Items(PR_AIModel), "claude-haiku-5-5|claude-sonnet-5-5|claude-opus-5-5|claude-fable-5-2", "lists: back to Claude, Claude's list")
-    PR_AIModel.Text := "claude-opus-5-5"
+    T_Eq(T_Items(PR_AIModel), "claude-haiku-5-5|claude-sonnet-5-6|claude-opus-5-6|claude-fable-5-2", "lists: back to Claude, Claude's list")
+    PR_AIModel.Text := "claude-opus-5-6"
     PR_Describe(PR_AIChosen(), PR_AIModel)
-    T_Check(InStr(PR_Status.Value, "Claude Opus 5.5 " Chr(0x2013) " premium") = 1, "lists: a short-list model's verdict on the status line, as in the rows")
+    T_Check(InStr(PR_Status.Value, "Claude Opus 5.6 " Chr(0x2013) " premium") = 1, "lists: a short-list model's verdict on the status line, as in the rows")
     PR_Close()
 }
 
@@ -400,14 +400,14 @@ T_SendPhase() {
         "send: the provider and model picked in the window, at once")
 
     entry := Map("kind", "ai", "label", "Acme", "prompt", "Check PROJ-001.", "selection", "no")
-    entry["provider"] := "anthropic", entry["model"] := "claude-opus-5-5"
-    T_Eq(T_Send(HandlerAI(entry)), "fake anthropic #3 | model claude-opus-5-5 | x-api-key " StrLen(KA),
+    entry["provider"] := "anthropic", entry["model"] := "claude-opus-5-6"
+    T_Eq(T_Send(HandlerAI(entry)), "fake anthropic #3 | model claude-opus-5-6 | x-api-key " StrLen(KA),
         "send: a menu entry's own provider and model still win")
     entry.Delete("provider"), entry["model"] := "gpt-6-luna"
     T_Eq(T_Send(HandlerAI(entry)), "fake openai #4 | model gpt-6-luna | authorization " StrLen("Bearer " KO),
         "send: an entry's own model, with the provider picked in the window")
     entry.Delete("model"), entry["provider"] := "anthropic"
-    T_Eq(T_Send(HandlerAI(entry)), "fake anthropic #5 | model claude-sonnet-5-5 | x-api-key " StrLen(KA),
+    T_Eq(T_Send(HandlerAI(entry)), "fake anthropic #5 | model claude-sonnet-5-6 | x-api-key " StrLen(KA),
         "send: an entry's own provider, with that provider's default model")
 
     PR_Build()

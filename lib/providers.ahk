@@ -53,9 +53,9 @@ PR_ShortList(id) {
             ["claude-haiku-5-5", "Claude Haiku 5.5 – budget ($0.10/$0.50): "
                 . "Anthropic's smallest and fastest, for small mechanical "
                 . "requests rather than whole documents"],
-            ["claude-sonnet-5-5", "Claude Sonnet 5.5 – recommended: near-Opus "
+            ["claude-sonnet-5-6", "Claude Sonnet 5.6 – recommended: near-Opus "
                 . "quality at Sonnet cost ($2/$10 per 1M tokens)"],
-            ["claude-opus-5-5", "Claude Opus 5.5 – premium ($4/$20): the top "
+            ["claude-opus-5-6", "Claude Opus 5.6 – premium ($4/$20): the top "
                 . "choice for hard legal and technical work"],
             ["claude-fable-5-2", "Claude Fable 5.2 – Anthropic's most capable "
                 . "($8/$40), at double Opus pricing, for when cost is secondary"]
@@ -89,8 +89,8 @@ PR_ShortList(id) {
             ["deepseek-flash", "DeepSeek Flash (V4.1) – fast and cheap"]
         ],
         "openrouter", [
-            ["anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5 – recommended"],
-            ["anthropic/claude-opus-5.5", "Claude Opus 5.5 – premium"],
+            ["anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6 – recommended"],
+            ["anthropic/claude-opus-5.6", "Claude Opus 5.6 – premium"],
             ["anthropic/claude-fable-5.2", "Claude Fable 5.2 – most capable, "
                 . "at double Opus pricing"],
             ["openai/gpt-6.3-astra", "GPT-6.3 Astra – OpenAI's most capable"],

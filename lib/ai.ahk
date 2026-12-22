@@ -82,7 +82,7 @@ AI_Providers() {
             "auth_prefix",  "",
             "version_header", "anthropic-version",
             "version_value",  "2023-06-01",
-            "default_model", "claude-sonnet-5-5",
+            "default_model", "claude-sonnet-5-6",
             "needs_key",    true
         ),
         "openai", AI_OpenAIShaped("OpenAI",
@@ -111,7 +111,7 @@ AI_Providers() {
                                       "deepseek-flash"),
         "openrouter", AI_OpenAIShaped("OpenRouter",
                                       "https://openrouter.ai/api/v1",
-                                      "anthropic/claude-sonnet-5.5"),
+                                      "anthropic/claude-sonnet-5.6"),
         ; Local models need no key, so the endpoint is the only gate.
         "ollama",     AI_OpenAIShaped("Ollama (local)", ollama,
                                       "llama3.1", false),
@@ -172,10 +172,10 @@ AI_RetiredModels() {
             "gpt-4.1-mini", "gpt-6-luna",
             "gpt-4o", "gpt-6-luna",
             "gpt-4o-mini", "gpt-6-luna",
-            "claude-sonnet-4-5", "claude-sonnet-5-5",
-            "claude-sonnet-4-5-20250929", "claude-sonnet-5-5",
-            "claude-opus-4-5", "claude-opus-5-5",
-            "claude-opus-4-5-20251101", "claude-opus-5-5",
+            "claude-sonnet-4-5", "claude-sonnet-5-6",
+            "claude-sonnet-4-5-20250929", "claude-sonnet-5-6",
+            "claude-opus-4-5", "claude-opus-5-6",
+            "claude-opus-4-5-20251101", "claude-opus-5-6",
             "deepseek-v4-flash", "deepseek-flash",
             "mistral-large-latest", "mistral-large")
     }

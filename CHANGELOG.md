@@ -8,6 +8,16 @@ This file starts on 2026-09-16. Anything before the entries below is in the git
 history rather than here, because reconstructing it after the fact would be
 guesswork.
 
+## 2026-12-21
+
+### Changed
+
+- **Claude Opus 5.6 and Claude Sonnet 5.6 replace Opus 5.5 and Sonnet 5.5.**
+  Same prices, and Sonnet 5.6 is now the Claude default, also for a setup
+  that leaves the model blank. A 5.5 model you chose yourself stays chosen.
+  Anthropic keeps what you send to Opus 5.6 for 30 days, unless your
+  organisation has agreed otherwise with Anthropic.
+
 ## 2026-12-17
 
 ### Changed
