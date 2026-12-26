@@ -270,8 +270,8 @@ MW_Build() {
     ; lone "MENU" label over the tree earned nothing but a row of space.
 
     ; ---- left pane: two tabs ------------------------------------------
-    MW_Tabs := MW_Gui.Add("Tab3", "xm y+10 w540 h430",
-                          ["Clipboard", "QuickTrans", "Scratchpad"])
+    MW_Tabs := MW_Gui.Add("Tab3", "xm y+10 w540 h430", [])
+    TH_TabStrip(MW_Tabs, ["Clipboard", "QuickTrans", "Scratchpad"])
     MW_Tabs.OnEvent("Change", (*) => MW_OnTabChange())
 
     MW_Tabs.UseTab(1)
@@ -539,14 +539,15 @@ MW_PlaceOpenTab() {
     }
 }
 
-; The right edge of the last tab, in the tab control's own coordinates.
+; The right edge of the last tab, in the tab control's own coordinates and in
+; the units GetPos and Move use: Windows answers in screen pixels.
 MW_TabsRight() {
     global MW_Tabs, MW_TAB_COUNT
     rc := Buffer(16, 0)
     ; TCM_GETITEMRECT, and the item index is 0-based.
     if !SendMessage(0x130A, MW_TAB_COUNT - 1, rc.Ptr, MW_Tabs)
         return 99999            ; unknown, so assume there is no room
-    return NumGet(rc, 8, "Int")
+    return Ceil(NumGet(rc, 8, "Int") * 96 / A_ScreenDPI)
 }
 
 MW_ActiveTab() {

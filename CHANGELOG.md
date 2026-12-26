@@ -8,6 +8,15 @@ This file starts on 2026-09-16. Anything before the entries below is in the git
 history rather than here, because reconstructing it after the fact would be
 guesswork.
 
+## 2026-12-26
+
+### Fixed
+
+- **The tabs of the main window are easy to read again on a high-resolution
+  screen.** At 250% scaling the labels touched each other and the open tab
+  looked like the other two. The tabs now have room around them, and the open
+  one is purple with a line under it.
+
 ## 2026-12-21
 
 ### Changed

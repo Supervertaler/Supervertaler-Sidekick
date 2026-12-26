@@ -48,6 +48,101 @@ TH_ExplorerLook(ctrl) {
                 "Ptr", 0)
 }
 
+; ---------------------------------------------------------------------------
+; A tab strip in the site's look: labels with room around them, the open tab
+; purple with a purple line under it.
+;
+; Windows' own modern tabs are not to be had here: a tab control in a window
+; with a colour of its own is drawn in the Windows 95 way, with margins of a
+; few pixels whatever the screen's scale. At 250% the labels touched and the
+; open tab looked like the others (seen 26 Dec 2026). It is still an ordinary
+; tab control, with its clicks and keys; only the drawing is ours.
+;
+; Call with a tab control made without labels ([]), before its pages are filled:
+; the margins count only for labels added after they are set.
+; ---------------------------------------------------------------------------
+TH_TAB_HEIGHT := 25         ; of the strip, before screen scaling
+TH_TabStrip(tabs, labels) {
+    global TH_TAB_HEIGHT
+    static proc := CallbackCreate(TH_TabProc, "F", 6)
+    scale := A_ScreenDPI / 96
+    ; user32's SendMessage: it pumps no messages (see MW_FitTextCol).
+    ; TCM_SETPADDING, then TCM_SETITEMSIZE for the height.
+    DllCall("SendMessage", "Ptr", tabs.Hwnd, "UInt", 0x132B, "Ptr", 0,
+            "Ptr", (Round(3 * scale) << 16) | Round(12 * scale))
+    DllCall("SendMessage", "Ptr", tabs.Hwnd, "UInt", 0x1329, "Ptr", 0,
+            "Ptr", Round(TH_TAB_HEIGHT * scale) << 16)
+    tabs.Add(labels)
+    DllCall("comctl32\SetWindowSubclass", "Ptr", tabs.Hwnd, "Ptr", proc,
+            "UPtr", 1, "UPtr", 0)
+}
+
+TH_TabProc(hwnd, msg, wParam, lParam, id, data) {
+    if (msg = 0x0F) {                                   ; WM_PAINT
+        TH_TabPaint(hwnd)
+        return 0
+    }
+    result := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg,
+                      "Ptr", wParam, "Ptr", lParam, "Ptr")
+    ; WM_SETFOCUS, WM_KILLFOCUS, TCM_SETCURSEL: the strip may look different.
+    if (msg = 0x07 || msg = 0x08 || msg = 0x130C)
+        DllCall("InvalidateRect", "Ptr", hwnd, "Ptr", 0, "Int", 0)
+    return result
+}
+
+TH_TabPaint(hwnd) {
+    global TH_WASH, TH_BRAND, TH_INK_FAINT
+    ps := Buffer(72, 0), rc := Buffer(16, 0)
+    hdc := DllCall("BeginPaint", "Ptr", hwnd, "Ptr", ps, "Ptr")
+    if !hdc
+        return
+    wash  := DllCall("CreateSolidBrush", "UInt", TH_Bgr(TH_WASH), "Ptr")
+    brand := DllCall("CreateSolidBrush", "UInt", TH_Bgr(TH_BRAND), "Ptr")
+    font  := DllCall("SendMessage", "Ptr", hwnd, "UInt", 0x31, "Ptr", 0, "Ptr", 0, "Ptr")
+    old   := DllCall("SelectObject", "Ptr", hdc, "Ptr", font, "Ptr")
+    try {
+        DllCall("GetClientRect", "Ptr", hwnd, "Ptr", rc)
+        DllCall("FillRect", "Ptr", hdc, "Ptr", rc, "Ptr", wash)
+        DllCall("SetBkMode", "Ptr", hdc, "Int", 1)      ; TRANSPARENT
+        ; TCM_GETCURSEL, 0-based.
+        open := DllCall("SendMessage", "Ptr", hwnd, "UInt", 0x130B, "Ptr", 0, "Ptr", 0, "Ptr")
+        line := Round(2 * A_ScreenDPI / 96)
+        ; Which tabs there are, and what they say, is asked of the control.
+        ; A TCITEMW: mask, two states, the text, its room, two more numbers.
+        text := Buffer(256, 0), tab := Buffer(48, 0)
+        NumPut("UInt", 1, tab)                          ; TCIF_TEXT
+        at := A_PtrSize = 8 ? 16 : 12
+        NumPut("Ptr", text.Ptr, "Int", 128, tab, at)
+        ; TCM_GETITEMCOUNT
+        Loop DllCall("SendMessage", "Ptr", hwnd, "UInt", 0x1304, "Ptr", 0, "Ptr", 0, "Ptr") {
+            i := A_Index - 1
+            NumPut("Ptr", text.Ptr, tab, at)
+            ; TCM_GETITEMRECT, then TCM_GETITEMW.
+            if (!DllCall("SendMessage", "Ptr", hwnd, "UInt", 0x130A, "Ptr", i, "Ptr", rc, "Ptr")
+             || !DllCall("SendMessage", "Ptr", hwnd, "UInt", 0x133C, "Ptr", i, "Ptr", tab, "Ptr"))
+                continue
+            label := StrGet(NumGet(tab, at, "Ptr"), "UTF-16")
+            DllCall("SetTextColor", "Ptr", hdc, "UInt",
+                    TH_Bgr(i = open ? TH_BRAND : TH_INK_FAINT))
+            ; Centred both ways on one line, & as it is, "…" if it must.
+            DllCall("DrawTextW", "Ptr", hdc, "Str", label, "Int", -1, "Ptr", rc,
+                    "UInt", 0x1 | 0x4 | 0x20 | 0x800 | 0x8000)
+            if (i != open)
+                continue
+            if (DllCall("GetFocus", "Ptr") = hwnd) {    ; the keyboard is on the strip
+                DllCall("SetTextColor", "Ptr", hdc, "UInt", 0)
+                DllCall("DrawFocusRect", "Ptr", hdc, "Ptr", rc)
+            }
+            NumPut("Int", NumGet(rc, 12, "Int") - line, rc, 4)
+            DllCall("FillRect", "Ptr", hdc, "Ptr", rc, "Ptr", brand)
+        }
+    } finally {
+        DllCall("SelectObject", "Ptr", hdc, "Ptr", old, "Ptr")
+        DllCall("DeleteObject", "Ptr", wash), DllCall("DeleteObject", "Ptr", brand)
+        DllCall("EndPaint", "Ptr", hwnd, "Ptr", ps)
+    }
+}
+
 ; The one purple button on a window: the thing it is for. A Text control,
 ; because a real Button takes its colours from Windows and cannot be given
 ; any; so it cannot hold the keyboard focus, and whatever it does needs a key
