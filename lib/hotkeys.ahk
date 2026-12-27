@@ -266,6 +266,12 @@ global HK_DOUBLE_TAP_MS := 400
 ; nothing here turns off.) The only state is the tick of the last clean
 ; tap, and it is cleared on firing so a triple tap is not two doubles.
 ;
+; Only the real keyboard counts. Another program that presses its own shortcut
+; (SuperVoice starting a dictation with Ctrl+Win+Space, and the dictation tool
+; covering up the Windows key) looks like two clean taps, and confirmed the
+; segment in Trados. A_TimeIdleKeyboard ignores keys sent by programs, so a
+; release that came from the keyboard is one where it has only just restarted.
+;
 ; The scope set by the caller's HK_Scope applies here as to any other key,
 ; so "DoubleCtrl@ahk_exe memoQ.exe" is felt only in memoQ.
 HK_BindDoubleTap(mod, action) {
@@ -273,7 +279,7 @@ HK_BindDoubleTap(mod, action) {
     keyName := (mod = "Ctrl") ? "Control" : mod
 
     Fire(*) {
-        clean := (A_PriorKey ~= "i)^[LR]?" keyName "$")
+        clean := (A_PriorKey ~= "i)^[LR]?" keyName "$") && A_TimeIdleKeyboard < 100
         now := A_TickCount
         if (clean && now - lastTap.Get(mod, 0) <= HK_DOUBLE_TAP_MS) {
             lastTap[mod] := 0

@@ -8,6 +8,15 @@ This file starts on 2026-09-16. Anything before the entries below is in the git
 history rather than here, because reconstructing it after the fact would be
 guesswork.
 
+## 2026-12-27
+
+### Fixed
+
+- **A double tap of Ctrl, Shift or Alt counts only when you make it on the
+  keyboard.** Key presses sent by another program could be taken for one. In
+  Trados, starting or stopping a dictation by voice confirmed the segment and
+  moved to the next, for anyone with "Confirm segment" on a double tap of Ctrl.
+
 ## 2026-12-26
 
 ### Fixed
