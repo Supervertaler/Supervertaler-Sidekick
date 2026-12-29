@@ -113,6 +113,7 @@ T_Unit() {
     T_NoBlankKey()
     T_Window()
     T_NoticeFits()
+    T_Kept()
     T_Sweep()
     T_Timing()
 }
@@ -478,7 +479,9 @@ T_ImportNotices() {
     T_Eq(said, T_A(2, "", "both"), "start-up: the plain file and Sidekick's own copies in ONE notice, with one count - the key that was in both is one key")
     T_Check(SK_ImportNotice["notice"] == said && SK_ImportNotice["link"] && !SK_ImportNotice["failed"] && SK_ImportNotice["paragraphs"].Length = 2,
         "start-up: kept in parts for the providers window")
-    T_Eq(SK_ImportKeys(), "", "start-up: and the next start has nothing to say")
+    T_Eq(SK_ImportKeys(), said, "start-up: not seen yet, so the next start says it again, though there is nothing left to import")
+    SK_NoticeSeen()
+    T_Check(SK_ImportNotice = "" && SK_ImportKeys() = "", "start-up: once seen, the next start has nothing to say")
 }
 
 ; A file that is not a valid key file is never deleted.
@@ -878,7 +881,20 @@ T_Window() {
     T_Eq(PR_KeyValue(row), "", "window: the box is empty - settings.ini's older key is not shown")
     T_Eq(GetKey(PR_Rows["openai"], "note", ""), "", "window: no note for a key that reads")
     T_Eq(PR_CannotAsk("anthropic"), T_M1("Anthropic"), "window: Models asks nothing, and says why")
-    T_NoticeShown(SK_ImportNotice, "window: the notice that keys were moved")
+    quiet := true
+    for hwnd, ctl in PR_Gui
+        quiet := quiet && ctl.Type != "Link" && !InStr(ctl.Text, "stored more safely")
+    T_Check(quiet, "window: the providers window itself no longer holds the import's notice")
+    said := SK_ImportNotice
+    PR_BuildKeyNotice(said)                 ; as OpenProviderSettings does, but not shown
+    T_NoticeShown(said, "notice window")
+    T_Check(DllCall("GetWindow", "Ptr", PR_Notice.Hwnd, "UInt", 4, "Ptr") = PR_Gui.Hwnd, "notice window: owned by the providers window")
+    IniWrite("x", SettingsFile(), "Sidekick", "KeysMoved")
+    PR_KeyNoticeDone()
+    T_Check(PR_Notice = "" && SK_ImportNotice = "" && IniRead(SettingsFile(), "Sidekick", "KeysMoved", "") = "",
+        "notice window: OK, Enter, Esc or the close box closes it, and the notice counts as seen")
+    PR_KeyNoticeDone()
+    T_Check(PR_Notice = "", "notice window: closing twice does nothing")
 
     PR_Save()
     T_Check(InStr(PR_Status.Value, "Saved. ", true) = 1, "window: Save")
@@ -996,33 +1012,61 @@ T_Timing() {
     T_Reset()
 }
 
-; The start-up import's notice in the providers window that is built now:
-; heading in bold, every paragraph in the box under it, the link a real link
-; to the Help page, in that order from the top.
+; The notice window that is built now (PR_Notice): the heading in bold, each
+; paragraph whole in a box of its own, the link a real link to the Help page,
+; then OK - in that order from the top, nothing over anything else, nothing
+; cut off, no scroll bar.
 T_NoticeShown(said, name) {
-    heading := "", box := "", link := ""
-    for hwnd, ctl in PR_Gui {
-        if (ctl.Type = "Text" && said["heading"] != "" && ctl.Text == said["heading"])
+    heading := "", boxes := [], link := "", ok := ""
+    for hwnd, ctl in PR_Notice {
+        if (ctl.Type = "Text" && ctl.Visible && ctl.Text == said["heading"])
             heading := ctl
-        if (ctl.Type = "Edit" && InStr(ctl.Value, said["paragraphs"][1], true) = 1)
-            box := ctl
-        if (ctl.Type = "Link")
+        else if (ctl.Type = "Edit")
+            boxes.Push(ctl)
+        else if (ctl.Type = "Link")
             link := ctl
+        else if (ctl.Type = "Button")
+            ok := ctl
     }
-    T_Check(heading != "" && T_IsBold(heading), name ": its heading is shown, in bold")
-    want := ""
-    for text in said["paragraphs"]
-        want .= (want = "" ? "" : "`n`n") text
-    T_Check(box != "" && StrReplace(box.Value, "`r") == want && (ControlGetStyle(box) & 0x800), name ": every paragraph is in the box under it, which cannot be typed in")
+    T_Check(said["heading"] = "" || (heading != "" && T_IsBold(heading)), name ": its heading is shown, in bold")
+    whole := (boxes.Length = said["paragraphs"].Length)
+    bottom := 0
+    if (heading != "") {
+        heading.GetPos(, &y, , &h)
+        bottom := y + h
+    }
+    lineHeight := 0
+    for hwnd, ctl in PR_Notice
+        if (ctl.Type = "Text" && !ctl.Visible)
+            ctl.GetPos(, , , &lineHeight)
+    if whole {
+        for box in boxes {
+            box.GetPos(, &y, , &h)
+            lines := SendMessage(0xBA, 0, 0, box)                       ; EM_GETLINECOUNT
+            style := ControlGetStyle(box)
+            whole := whole && StrReplace(box.Value, "`r") == said["paragraphs"][A_Index]
+                  && (style & 0x800) && !(style & 0x200000)             ; read-only, no scroll bar
+                  && h >= lines * lineHeight && y >= bottom
+            bottom := y + h
+        }
+    }
+    T_Check(whole, name ": every paragraph is there, whole, in order, with room for all its lines and no scroll bar")
     if said["link"] {
         T_Check(link != "" && link.Text == '<a href="https://docs.supervertaler.com/api-keys#your-keys-were-moved">Why, and how to do it</a>',
             name ": the link is a real link, with the Help page's address")
-        if (heading != "" && box != "" && link != "") {
-            heading.GetPos(, &hy, , &hh), box.GetPos(, &by, , &bh), link.GetPos(, &ly)
-            T_Check(by >= hy + hh && ly >= by + bh, name ": heading, paragraphs, link, from the top down")
+        if (link != "") {
+            link.GetPos(, &y, , &h)
+            T_Check(y >= bottom, name ": the link comes after the last paragraph")
+            bottom := y + h
         }
     } else
         T_Check(link = "", name ": no link")
+    okFine := false
+    if (ok != "") {
+        ok.GetPos(, &y)
+        okFine := ok.Text = "OK" && y >= bottom && (ControlGetStyle(ok) & 0x1)   ; BS_DEFPUSHBUTTON: Enter presses it
+    }
+    T_Check(okFine, name ": OK is under everything, and is the button Enter presses")
 }
 
 T_IsBold(ctl) {
@@ -1032,8 +1076,8 @@ T_IsBold(ctl) {
     return NumGet(lf, 16, "Int") >= 700                 ; LOGFONT.lfWeight
 }
 
-; The longest notice there can be, in the providers window: it must fit the
-; height of every screen here, and the rows below it must not move under it.
+; The longest notice there can be, in its own window, whole: it must fit the
+; height of every screen here. And the providers window has its height back.
 T_NoticeFits() {
     global SK_ImportNotice
     T_Reset()
@@ -1047,32 +1091,34 @@ T_NoticeFits() {
               SK_Part(true, "Sidekick's settings hold two different keys for the same provider.", "The file " long " holds two different keys for " clash ", so they have been left where they are and neither has been moved. Take out the one you do not use."),
               SK_NotMovedPart(long, "the Anthropic key did not read back from the locked key file")]
     longest := SK_Notice(parts, [long ".damaged-20261229-214134.json", long ".damaged-20261229-214135.json"])
+    usual := SK_Notice([SK_MovedPart("data", 8, "")], [])
     plainHeight := PR_BuildHeight("")
-    SK_ImportNotice := longest
-    h := PR_Build()
-    T_NoticeShown(SK_ImportNotice, "longest notice")
-    PR_Gui.Show("Hide w700 h" h)
-    DetectHiddenWindows(true)
-    WinGetPos(, , , &outer, PR_Gui.Hwnd)
-    DetectHiddenWindows(false)
     lowest := 100000
     Loop MonitorGetCount() {
         MonitorGetWorkArea(A_Index, , &top, , &bot)
         lowest := Min(lowest, bot - top)
     }
-    T_Info("providers window with the longest notice (" StrLen(SK_ImportNotice["notice"]) " characters): " h " high inside, " outer " px outside at "
-        . A_ScreenDPI " dpi; without a notice " plainHeight " inside; the lowest screen's work area is " lowest " px")
-    T_Check(outer <= lowest, "longest notice: the window still fits the height of every screen on this computer")
-    ; And at 125% on a screen of the same usable height (912 px at 100%),
-    ; which may not be connected now: 47 px of frame and title bar there.
-    T_Check(h * 1.25 + 47 <= 1140, "longest notice: and would fit a 1200-pixel-high screen at 125%, by the same sum")
-    PR_Close()
-
-    ; The notice that keys were moved takes the same room: the box is three
-    ; lines whatever it holds.
-    SK_ImportNotice := SK_Notice([SK_MovedPart("data", 8, "")], [])
-    T_Eq(PR_BuildHeight(SK_ImportNotice), h, "longest notice: the ordinary notice makes the window no taller than the longest does")
-    SK_ImportNotice := ""
+    scale := A_ScreenDPI / 96
+    for which, said in Map("longest notice", longest, "usual notice", usual) {
+        SK_ImportNotice := said
+        h := PR_Build()
+        T_Eq(h, plainHeight, which ": the providers window is as high as it is without a notice")
+        PR_BuildKeyNotice(said)
+        T_NoticeShown(said, which)
+        PR_Notice.Show("Hide AutoSize")
+        DetectHiddenWindows(true)
+        WinGetPos(, , &ow, &oh, PR_Notice.Hwnd)
+        DetectHiddenWindows(false)
+        T_Info(which " (" StrLen(said["notice"]) " characters, " said["paragraphs"].Length " paragraphs): its window is " ow " x " oh " px at " A_ScreenDPI
+            . " dpi, which is " Round(ow / scale) " x " Round(oh / scale) " at 100%; the lowest screen's work area is " lowest " px, " Round(lowest / scale) " at 100%")
+        T_Check(oh <= lowest, which ": its window fits the height of every screen on this computer, without scrolling")
+        ; At 125% on a 1200-pixel-high screen the work area is 1140 px (912 at
+        ; 100%), measured there earlier; that screen may not be connected now.
+        T_Check(oh / scale <= 912, which ": and fits a screen 912 px high at 100% - the 1200-pixel screen at 125%")
+        SK_ImportNotice := said
+        PR_Close()
+        T_Check(PR_Notice = "" && SK_ImportNotice = "", which ": closing the providers window closes the notice with it, and it counts as seen")
+    }
 }
 
 PR_BuildHeight(said) {
@@ -1081,6 +1127,78 @@ PR_BuildHeight(said) {
     h := PR_Build()
     PR_Close()
     return h
+}
+
+; "Your keys were moved" can only be said by the start that moved them, so it
+; is kept until the user has seen it. Problems are found again at each start.
+T_Kept() {
+    global SK_ImportNotice
+    ini := SettingsFile()
+    T_Reset()
+    T_WriteLocked(Map("claude", SK_Lock(K2)))
+    T_WritePlain(Map("claude", K1, "openai", O1))
+    first := SK_ImportKeys()
+    replacedA := " It replaced the Anthropic key saved on this computer with the one from the file."
+    T_Eq(first, T_A(2, replacedA), "kept: the start that moved the keys says so")
+    stored := IniRead(ini, "Sidekick", "KeysMoved", "")
+    T_Check(stored != "" && !InStr(stored, "`n") && !InStr(stored, K1, true) && !InStr(stored, O1, true),
+        "kept: settings.ini [Sidekick] KeysMoved holds one line - provider ids and names, no key")
+    SK_ImportNotice := ""                               ; Sidekick is closed, never having shown it
+    T_Eq(SK_ImportKeys(), first, "kept: the next start, with nothing to import, still has the notice, word for word")
+
+    ; Another start moves more, from Sidekick's own settings: one notice.
+    SK_ImportNotice := ""
+    IniWrite(GEM, ini, "Keys", "gemini")
+    IniWrite(K1, ini, "Keys", "anthropic")
+    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "both"), "kept: what a later start moves joins it - one notice, one count of providers")
+    SK_ImportNotice := ""
+    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "both"), "kept: and that is what is kept")
+
+    ; A problem found at the same start stands beside it and is not kept.
+    T_WriteText(SK_File(), "these are my keys")
+    SK_ImportNotice := ""
+    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "both") " " T_C(0, SK_File()), "kept: a problem at a later start comes after it, in the same notice")
+    T_Check(SK_ImportNotice["heading"] == "New: your API keys are now stored more safely." && SK_ImportNotice["failed"] && SK_ImportNotice["link"],
+        "kept: the first heading is the heading; the problem's heading is a paragraph")
+    SK_NoticeSeen()
+    T_Check(IniRead(ini, "Sidekick", "KeysMoved", "") = "" && SK_ImportNotice = "", "kept: seen - nothing is kept any more")
+    T_Eq(SK_ImportKeys(), T_C(0, SK_File()), "kept: the problem is found again at the next start, the moved keys are not mentioned again")
+    FileDelete(SK_File())
+    SK_NoticeSeen()
+    T_Eq(SK_ImportKeys(), "", "kept: and with the problem gone there is nothing to say")
+    T_Check(IniRead(ini, "Sidekick", "KeysMoved", "") = "", "kept: a problem alone keeps nothing")
+
+    ; settings.ini cannot be written: the notice is still there this session.
+    T_Reset()
+    T_WritePlain(Map("claude", K1))
+    FileSetAttrib("+R", ini)
+    try {
+        said := SK_ImportKeys()
+        T_Check(said == T_A(1) && SK_ImportNotice != "" && !FileExist(SK_File()) && T_LockedUnlocks("claude", K1),
+            "kept: settings.ini read-only - the keys are moved and the notice is there for this session")
+        T_Check(InStr(T_LogText(), "could not be kept for the next start"), "kept: and the log says it could not be kept")
+    } finally
+        FileSetAttrib("-R", ini)
+
+    ; Seen, but settings.ini cannot be changed: shown once more, not lost.
+    T_Reset()
+    T_WritePlain(Map("claude", K1))
+    said := SK_ImportKeys()
+    FileSetAttrib("+R", ini)
+    try
+        SK_NoticeSeen()
+    finally
+        FileSetAttrib("-R", ini)
+    T_Check(SK_ImportNotice = "", "kept: seen with settings.ini read-only - gone for this session")
+    T_Eq(SK_ImportKeys(), said, "kept: and shown once more after the next start")
+    SK_NoticeSeen()
+
+    ; What is kept was edited by hand into nonsense: no notice, no error.
+    T_Reset()
+    for junk in ["nonsense", "{", "[1,2]", '{"ids": "claude"}', '{"ids": [1, {"a": 2}], "data": 1}'] {
+        IniWrite(junk, ini, "Sidekick", "KeysMoved")
+        T_Eq(SK_ImportKeys(), "", "kept: nonsense in KeysMoved " T_Show(junk) " is no notice and no error")
+    }
 }
 
 ; ---------------------------------------------------------------------------

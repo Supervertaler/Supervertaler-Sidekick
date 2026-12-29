@@ -57,8 +57,9 @@
 ; Where a missing or unreadable key is entered, as the messages name it.
 global SK_Place := "Settings → AI providers"
 
-; What the start-up import has to tell the user, in parts (SK_Notice);
-; shown in the providers window for the rest of the session.
+; What the start-up import has to tell the user, in parts (SK_Notice):
+; shown in a small window of its own the first time the providers window is
+; opened, then cleared (SK_NoticeSeen).
 global SK_ImportNotice := ""       ; "" or the Map SK_Notice makes
 ; The Help link under a notice that keys were moved: the one place for each.
 global SK_KeysMovedUrl := "https://docs.supervertaler.com/api-keys#your-keys-were-moved"
@@ -578,7 +579,7 @@ SK_EscapePlain(s) {
 ; product holds one of the files at that moment.
 SK_ImportKeys() {
     global SK_ImportNotice
-    none := Map("parts", [], "setAside", "", "movedIds", [], "said", "", "failed", false)
+    none := Map("parts", [], "setAside", "", "movedIds", [], "replaced", [], "failed", false)
     p := none, o := none
     try p := SK_ImportPlain()
     catch Error as e
@@ -587,26 +588,97 @@ SK_ImportKeys() {
     catch Error as e
         SK_Log("API keys not imported: " e.Message)
 
+    ; "Your keys were moved" is said once, and only this start can say it:
+    ; the readable copies are gone. So it is kept (SK_KeepMoved) until the
+    ; user has seen it, and what an earlier start moved and nobody saw yet
+    ; is part of the same notice: one event for the user, one count - of
+    ; providers, so a key that was in two places is one key.
+    kept := SK_KeptMoved()
+    ids := SK_NewMap(), names := SK_NewMap()
+    fromData := kept["data"], fromOwn := kept["own"]
+    for id in kept["ids"]
+        ids[id] := true
+    for name in kept["replaced"]
+        names[name] := true
+    news := false
+    if (!p["failed"] && p["movedIds"].Length > 0) {
+        fromData := true, news := true
+        for id in p["movedIds"]
+            ids[id] := true
+        for name in p["replaced"]
+            names[name] := true
+    }
+    if (o["movedIds"].Length > 0) {
+        fromOwn := true, news := true
+        for id in o["movedIds"]
+            ids[id] := true
+    }
+
     parts := []
-    if (!p["failed"] && p["movedIds"].Length > 0 && o["movedIds"].Length > 0) {
-        ; The same event for the user: one notice, one count - of providers,
-        ; so a key that was in both places is one key.
-        all := SK_NewMap()
-        for ids in [p["movedIds"], o["movedIds"]]
-            for id in ids
-                all[id] := true
-        parts.Push(SK_MovedPart("both", all.Count, p["said"]))
-        for part in o["parts"]
+    if (ids.Count > 0) {
+        idList := [], nameList := []
+        for id, x in ids
+            idList.Push(id)
+        for name, x in names
+            nameList.Push(name)
+        parts.Push(SK_MovedPart(fromData && fromOwn ? "both" : fromData ? "data" : "own", ids.Count, SK_ReplacedNotice(nameList)))
+        if news
+            SK_KeepMoved(Map("data", fromData ? 1 : 0, "own", fromOwn ? 1 : 0, "ids", idList, "replaced", nameList))
+    }
+    ; A problem is found again at every start for as long as it is there.
+    for from in [p["parts"], o["parts"]]
+        for part in from
             if !part.Has("moved")
                 parts.Push(part)
-    } else {
-        for from in [p["parts"], o["parts"]]
-            for part in from
-                parts.Push(part)
-    }
+
     said := SK_Notice(parts, [p["setAside"], o["setAside"]])
     SK_ImportNotice := (said["notice"] = "") ? "" : said
     return said["notice"]
+}
+
+; What earlier starts moved that the user has not been told yet: which kind
+; of place it came from, which providers, and which providers' saved keys it
+; replaced. Provider ids and names only - never a key. Kept in settings.ini,
+; [Sidekick] KeysMoved, as one line of JSON.
+SK_KeptMoved() {
+    kept := Map("data", 0, "own", 0, "ids", [], "replaced", [])
+    try {
+        text := AI_Ini(SettingsFile(), "Sidekick", "KeysMoved", "")
+        if (text = "")
+            return kept
+        read := Jxon_Load(&text)
+        for field in ["data", "own"]
+            kept[field] := (read.Has(field) && read[field]) ? 1 : 0
+        for field in ["ids", "replaced"]
+            if (read.Has(field) && read[field] is Array)
+                for item in read[field]
+                    if (item is String && Trim(item) != "")
+                        kept[field].Push(item)
+    } catch Error as e {
+        SK_Log("settings.ini [Sidekick] KeysMoved could not be read: " e.Message)
+    }
+    return kept
+}
+
+; If this cannot be written, the notice is still shown for the rest of this
+; session, but a restart before the user opens the providers window loses it.
+SK_KeepMoved(kept) {
+    try IniWrite(Jxon_Dump(kept), SettingsFile(), "Sidekick", "KeysMoved")
+    catch Error as e
+        SK_Log("The notice that keys were moved could not be kept for the next start: " e.Message)
+}
+
+; The user has seen the notice. If settings.ini cannot be changed, the notice
+; that keys were moved is shown once more after the next start.
+SK_NoticeSeen() {
+    global SK_ImportNotice
+    SK_ImportNotice := ""
+    try {
+        if (AI_Ini(SettingsFile(), "Sidekick", "KeysMoved", "") != "")
+            IniDelete(SettingsFile(), "Sidekick", "KeysMoved")
+    } catch Error as e {
+        SK_Log("settings.ini could not be changed, so the notice that keys were moved shows once more after the next start: " e.Message)
+    }
 }
 
 ; The step-2 import of the shared plain file. Every key in it is locked to
@@ -730,7 +802,7 @@ SK_ImportHeld(plainPath, h, result) {
     if (n > 0) {
         for kid, key in keys
             result["movedIds"].Push(kid)
-        result["said"] := said
+        result["replaced"] := replaced
         SK_Report(result, plainPath, SK_MovedPart("data", n, said), setAside)
     } else if (setAside != "")
         SK_Report(result, plainPath, "", setAside)
@@ -1132,11 +1204,11 @@ SK_Count(n) {
 ;   failed     a plain copy is still there
 ;   notice     what to tell the user, as one string; "" for nothing
 ;   heading, paragraphs, link   the same in parts, for a window (SK_Notice)
-;   parts, setAside, movedIds, said   for SK_ImportKeys, which makes one
+;   parts, setAside, movedIds, replaced   for SK_ImportKeys, which makes one
 ;              notice of the plain file's import and Sidekick's own
 SK_NewResult() {
     return Map("imported", 0, "failed", false, "notice", "", "heading", "", "paragraphs", [], "link", false,
-               "parts", [], "setAside", "", "movedIds", [], "said", "")
+               "parts", [], "setAside", "", "movedIds", [], "replaced", [])
 }
 
 ; One part of a notice: a heading, what happened, and - when keys were moved

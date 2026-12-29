@@ -21,7 +21,8 @@
 global PR_Gui      := ""
 global PR_Rows     := Map()    ; engine id -> Map of that row's controls
 global PR_Status   := ""
-global PR_ImportLink := ""    ; the Help link under the import notice, if any
+global PR_Notice := ""        ; the small window with the start-up import's notice, while it is open
+global PR_NoticeLink := ""    ; the Help link in it, if it has one
 global PR_ShowKeys := ""
 global PR_Ollama   := ""
 global PR_Custom   := ""
@@ -134,11 +135,16 @@ OpenProviderSettings(*) {
     }
     h := PR_Build()             ; first: it is what creates PR_Gui
     PR_Gui.Show("w700 h" h)
+
+    ; What the start-up import did or could not do: said here, the first
+    ; time this window is opened, never at start-up or over other work.
+    if (SK_ImportNotice != "")
+        PR_BuildKeyNotice(SK_ImportNotice).Show("AutoSize")
 }
 
 ; Builds the window without showing it, and returns the height it needs.
 PR_Build() {
-    global PR_Gui, PR_Rows, PR_Status, PR_ShowKeys, SK_ImportNotice
+    global PR_Gui, PR_Rows, PR_Status, PR_ShowKeys
     global PR_Ollama, PR_Custom, PR_Region, PR_AutoAI, PR_RawMT, PR_AllModels
 
     PR_Gui := Gui("+Resize +MinSize700x520", "Supervertaler Sidekick — AI providers")
@@ -158,9 +164,6 @@ PR_Build() {
     cw := Map("name", 104, "key", 268, "model", 178, "btn", 62)
     y  := 60
 
-    ; What the start-up import did or could not do.
-    if (SK_ImportNotice != "")
-        y := PR_AddImportNotice(SK_ImportNotice, y - 6)
 
     PR_Gui.SetFont("s9 Bold")
     PR_Gui.Add("Text", "xm y" y " w" cw["name"], "Engine")
@@ -266,37 +269,58 @@ PR_Build() {
     return y + 90
 }
 
-; The start-up import's notice (SK_Notice): its heading in bold, its
-; paragraphs, and the Help link when keys were moved out of a readable file.
-; The paragraphs go in a box of three lines that scrolls - room for the first
-; paragraph of the usual notice - because the window is already close to the
-; height of a laptop screen and the longest notice is over twenty lines:
-; measured at 250% scaling, a box of four lines made the window three pixels
-; taller than the screen's work area. In the note colour only when it reports a problem.
-; Returns the y below it.
-PR_AddImportNotice(said, y) {
-    global PR_Gui, PR_ImportLink
-    colour := said["failed"] ? " " PR_NoteColour : ""
+; The start-up import's notice (SK_Notice) in a small window of its own,
+; whole and without scrolling: its heading in bold, every paragraph, the Help
+; link when keys were moved out of a readable file, and OK. Built but not
+; shown; OpenProviderSettings shows it. Owned by the providers window.
+;
+; The paragraphs are read-only edit boxes without a border, not text
+; controls: a path longer than the window is wide is then wrapped, not cut
+; off, and can be selected and copied.
+PR_BuildKeyNotice(said) {
+    global PR_Gui, PR_Notice, PR_NoticeLink
+    width := 460
+    PR_Notice := Gui("+Owner" PR_Gui.Hwnd " -MinimizeBox -MaximizeBox", "Supervertaler Sidekick – API keys")
+    PR_Notice.SetFont("s9", "Segoe UI")
+    PR_Notice.MarginX := 16, PR_Notice.MarginY := 14
+    PR_Notice.OnEvent("Close", PR_KeyNoticeDone)
+    PR_Notice.OnEvent("Escape", PR_KeyNoticeDone)
+
+    PR_Notice.Add("Text", "xm ym w" width " Hidden", "Xg").GetPos(, , , &lineHeight)
+    at := "xm ym"
     if (said["heading"] != "") {
-        PR_Gui.SetFont("s9 Bold")
-        PR_Gui.Add("Text", "xm y" y " w660" colour, said["heading"]).GetPos(, , , &h)
-        PR_Gui.SetFont("s9 Norm")
-        y += h + 3
+        PR_Notice.SetFont("s9 Bold")
+        PR_Notice.Add("Text", at " w" width, said["heading"])
+        PR_Notice.SetFont("s9 Norm")
+        at := "xm y+10"
     }
-    body := ""
-    for text in said["paragraphs"]
-        body .= (body = "" ? "" : "`r`n`r`n") text
-    PR_Gui.Add("Edit", "xm y" y " w660 r3 ReadOnly VScroll -WantReturn" colour, body).GetPos(, , , &h)
-    y += h + 3
-    ; A SysLink with no Click handler opens its address in the browser.
-    PR_ImportLink := ""
-    if said["link"] {
-        PR_ImportLink := PR_Gui.Add("Link", "xm y" y " w660",
+    for text in said["paragraphs"] {
+        box := PR_Notice.Add("Edit", at " w" width " r1 Multi ReadOnly -E0x200 -VScroll -WantReturn -TabStop", text)
+        box.Move(, , , SendMessage(0xBA, 0, 0, box) * lineHeight)      ; EM_GETLINECOUNT
+        box.GetPos(, &by, , &bh)
+        at := "xm y" (by + bh + 10)
+    }
+    ; A SysLink with no Click handler opens its address in the browser, and
+    ; leaves this window open.
+    PR_NoticeLink := ""
+    if said["link"]
+        PR_NoticeLink := PR_Notice.Add("Link", at " w" width,
             '<a href="' SK_KeysMovedUrl '">' SK_KeysMovedLinkText '</a>')
-        PR_ImportLink.GetPos(, , , &h)
-        y += h + 3
-    }
-    return y + 4
+    ok := PR_Notice.Add("Button", "x" (16 + width - 80) " y+14 w80 h26 Default", "OK")
+    ok.OnEvent("Click", PR_KeyNoticeDone)
+    ok.Focus()
+    return PR_Notice
+}
+
+; OK, Enter, Esc, the close box, or the providers window closing under it:
+; the notice has been on screen, so it is not shown again.
+PR_KeyNoticeDone(*) {
+    global PR_Notice, PR_NoticeLink
+    if (PR_Notice = "")
+        return
+    try PR_Notice.Destroy()
+    PR_Notice := "", PR_NoticeLink := ""
+    SK_NoticeSeen()
 }
 
 ; ---------------------------------------------------------------------------
@@ -925,6 +949,7 @@ PR_Save() {
 PR_Close(*) {
     global PR_Gui, PR_Rows, PR_AllModels, PR_Fetched
     global PR_AIUse, PR_AIModel, PR_AIIds
+    PR_KeyNoticeDone()          ; an owned window goes with its owner
     try PR_Gui.Destroy()
     PR_Gui := ""
     PR_Rows := Map()
