@@ -24,6 +24,9 @@ global PR_Status   := ""
 global PR_Notice := ""        ; the small window with the start-up import's notice, while it is open
 global PR_NoticeLink := ""    ; the Help link in it, if it has one
 global PR_NoticeSaid := ""    ; what it says (SK_PendingNotice), for SK_NoticeSeen
+global PR_TrayLine := ""      ; the tray menu's line for a notice that is waiting, "" when it has none
+global PR_TRAY_MOVED   := "Your API keys were moved – read more…"
+global PR_TRAY_PROBLEM := "A problem with your API keys – read more…"
 global PR_ShowKeys := ""
 global PR_Ollama   := ""
 global PR_Custom   := ""
@@ -142,7 +145,8 @@ OpenProviderSettings(*) {
 
 ; What the import did or could not do (SK_PendingNotice) is said in a small
 ; window over the first Sidekick settings window the user opens: this one,
-; the Library Editor, Text expansion, Hotkeys or About. Never at start-up,
+; the Library Editor, Text expansion, Hotkeys or About - or when they choose
+; the line in the tray icon's menu (PR_TrayInit). Never at start-up,
 ; never over the windows one works in (the backtick window, the palette, the
 ; clipboard, an AI answer), and never over another program: only when the
 ; window just opened is the one in front. Seen is when the user closes it.
@@ -302,11 +306,11 @@ PR_Build() {
 ; The paragraphs are read-only edit boxes without a border, not text
 ; controls: a path longer than the window is wide is then wrapped, not cut
 ; off, and can be selected and copied.
-PR_BuildKeyNotice(said, owner) {
+PR_BuildKeyNotice(said, owner := "") {
     global PR_Notice, PR_NoticeLink, PR_NoticeSaid
     width := 460
     PR_NoticeSaid := said
-    PR_Notice := Gui("+Owner" owner.Hwnd " -MinimizeBox -MaximizeBox", "Supervertaler Sidekick – API keys")
+    PR_Notice := Gui((owner = "" ? "" : "+Owner" owner.Hwnd " ") "-MinimizeBox -MaximizeBox", "Supervertaler Sidekick – API keys")
     PR_Notice.SetFont("s9", "Segoe UI")
     PR_Notice.MarginX := 16, PR_Notice.MarginY := 14
     PR_Notice.OnEvent("Close", PR_KeyNoticeDone)
@@ -351,6 +355,68 @@ PR_KeyNoticeDone(*) {
     said := PR_NoticeSaid
     PR_Notice := "", PR_NoticeLink := "", PR_NoticeSaid := ""
     SK_NoticeSeen(said)
+    PR_TrayRefresh()
+}
+
+; For someone who never opens a settings window: while a notice is waiting,
+; the tray icon's menu starts with a line that opens it. Nothing is stored:
+; the line is put there or taken away to match SK_PendingNotice at start-up,
+; when the notice is closed, and each time the tray icon is right-clicked
+; (so a notice another Supervertaler product has shown, or has just left, is
+; accounted for before the menu opens). No balloon, nothing unasked.
+PR_TrayInit() {
+    PR_TrayRefresh()
+    OnMessage(0x404, PR_TrayClicked)                    ; AHK_NOTIFYICON
+}
+
+PR_TrayClicked(wParam, lParam, *) {
+    if (lParam = 0x204)                                 ; WM_RBUTTONDOWN: the menu opens on button up
+        PR_TrayRefresh()
+}
+
+PR_TrayRefresh() {
+    global PR_TrayLine
+    try {
+        said := SK_PendingNotice()
+        want := (said = "") ? "" : said["moved"] ? PR_TRAY_MOVED : PR_TRAY_PROBLEM
+        if (want = PR_TrayLine)
+            return
+        if (PR_TrayLine != "") {
+            try A_TrayMenu.Delete(PR_TrayLine)
+            PR_TrayLine := ""
+        }
+        if (want != "") {
+            A_TrayMenu.Insert("1&", want, PR_TrayShow)
+            PR_TrayLine := want
+        }
+    } catch Error as e {
+        SK_Log("The tray menu's line about API keys could not be updated: " e.Message)
+    }
+}
+
+; The user chose the line: the notice window, on its own. Seen is when they
+; close it, as everywhere.
+PR_TrayShow(*) {
+    global PR_Notice, PR_NoticeLink
+    try {
+        if (PR_Notice != "") {
+            alive := false
+            try alive := DllCall("IsWindow", "Ptr", PR_Notice.Hwnd)
+            if alive {
+                PR_Notice.Show()
+                return
+            }
+            PR_Notice := "", PR_NoticeLink := ""
+        }
+        said := SK_PendingNotice()
+        if (said = "") {
+            PR_TrayRefresh()                            ; shown elsewhere meanwhile
+            return
+        }
+        PR_BuildKeyNotice(said).Show("AutoSize")
+    } catch Error as e {
+        SK_Log("The notice about API keys could not be shown: " e.Message)
+    }
 }
 
 ; ---------------------------------------------------------------------------

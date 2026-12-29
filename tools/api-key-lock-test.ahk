@@ -117,6 +117,7 @@ T_Unit() {
     T_Window()
     T_NoticeFits()
     T_Kept()
+    T_Tray()
     T_Sweep()
     T_Timing()
 }
@@ -1245,6 +1246,52 @@ T_Kept() {
     T_WriteText(note, '{"providers": ["deepl"], "replaced": [], "damaged": "' aside '"}')
     T_Eq(SK_PendingNotice()["notice"], T_A(1) " " T_M6(StrReplace(aside, "\\", "\")), "note: a damaged locked file set aside on the way is named last")
     SK_NoticeSeen(SK_PendingNotice())
+}
+
+; The tray menu's line while a notice is waiting. The menu is never opened
+; here, and the line is never chosen with a notice waiting: that would put a
+; window on screen.
+T_Tray() {
+    T_Reset()
+    PR_TrayRefresh()
+    T_Check(PR_TrayLine = "" && !T_InTray(PR_TRAY_MOVED) && !T_InTray(PR_TRAY_PROBLEM), "tray: nothing waiting, no line")
+    SK_RememberMoved(["claude"], [], "")
+    PR_TrayClicked(0, 0x202)
+    T_Check(PR_TrayLine = "", "tray: a left click does not look")
+    PR_TrayClicked(0, 0x204)
+    T_Check(PR_TrayLine == "Your API keys were moved – read more…" && T_InTray(PR_TrayLine), "tray: keys moved (by any product) - the line is there when the icon is right-clicked")
+    PR_TrayRefresh()
+    T_Check(T_InTray(PR_TRAY_MOVED), "tray: asked again, it is still one line")
+    PR_BuildKeyNotice(SK_PendingNotice())
+    T_Check(!DllCall("GetWindow", "Ptr", PR_Notice.Hwnd, "UInt", 4, "Ptr"), "tray: the notice window it opens stands on its own")
+    T_NoticeShown(PR_NoticeSaid, "tray notice")
+    T_Check(T_InTray(PR_TRAY_MOVED), "tray: the line stays while the notice is open")
+    PR_KeyNoticeDone()
+    T_Check(PR_TrayLine = "" && !T_InTray(PR_TRAY_MOVED) && !FileExist(SK_MovedNoteFile()), "tray: closed - seen, and the line is gone")
+
+    ; A problem only: its own words.
+    T_WriteText(SK_File(), "these are my keys")
+    SK_ImportKeys()
+    PR_TrayRefresh()
+    T_Check(PR_TrayLine == "A problem with your API keys – read more…" && T_InTray(PR_TrayLine), "tray: a problem alone has a line of its own")
+    SK_RememberMoved(["openai"], [], "")
+    PR_TrayRefresh()
+    T_Check(PR_TrayLine == PR_TRAY_MOVED && T_InTray(PR_TRAY_MOVED) && !T_InTray(PR_TRAY_PROBLEM), "tray: keys moved as well - one line, for the moved keys")
+    FileDelete(SK_File())
+
+    ; Another product showed it meanwhile: choosing the line shows nothing.
+    SK_NoticeSeen(SK_PendingNotice())
+    T_Check(T_InTray(PR_TRAY_MOVED), "tray: (the line is still there, the menu not having been opened since)")
+    PR_TrayShow()
+    T_Check(PR_Notice = "" && PR_TrayLine = "" && !T_InTray(PR_TRAY_MOVED), "tray: chosen after another product showed the notice - no window, and the line goes")
+}
+
+T_InTray(label) {
+    try {
+        A_TrayMenu.Rename(label, label)
+        return true
+    } catch
+        return false
 }
 
 ; ---------------------------------------------------------------------------

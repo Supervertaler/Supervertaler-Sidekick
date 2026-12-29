@@ -28,8 +28,10 @@ guesswork.
   nothing else. The first time you then open one of Sidekick's settings
   windows (AI providers & keys, the Library Editor, Text expansion, Hotkeys or
   About), a small window says so once: "New: your API keys are now stored more
-  safely.", with how many keys were moved. If another Supervertaler product
-  has already told you, Sidekick does not say it again. If the folder a key was in has ever
+  safely.", with how many keys were moved. Until you have read it, the tray
+  icon's menu also starts with "Your API keys were moved – read more…". If
+  another Supervertaler product has already told you, Sidekick does not say it
+  again. If the folder a key was in has ever
   been synced, shared or copied elsewhere, it is worth replacing that key at
   the provider; the window links to the Help page that explains why and how.
 - **A file that is not a valid key file is never deleted.** Nor is one that

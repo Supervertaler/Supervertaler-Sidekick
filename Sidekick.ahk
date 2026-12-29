@@ -160,6 +160,7 @@ RegisterUserShortcuts()
 ; update entries sit above them.
 AB_Init()
 UP_Init()
+PR_TrayInit()        ; after the others: a waiting notice about API keys is the menu's first line
 
 ; Rebuild anything that changes between openings, then show the menu.
 ShowMainMenu(x := unset, y := unset) {
