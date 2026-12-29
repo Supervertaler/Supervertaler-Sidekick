@@ -13,10 +13,9 @@
 ; and model answer the AI actions on the menu ([AI] in settings.ini), picked
 ; from the same lists.
 ;
-; Keys are masked by default. Not because the file is secret — settings.ini
-; sits on the user's own disk and never enters the repository — but because a
-; window full of API keys is awkward to screenshot, and screenshots of this
-; app get shared.
+; Keys are saved in the locked key file (lib\sharedkeys.ahk), never in
+; settings.ini. They are masked by default because a window full of API keys
+; is awkward to screenshot, and screenshots of this app get shared.
 ; ===========================================================================
 
 global PR_Gui      := ""
@@ -138,7 +137,7 @@ OpenProviderSettings(*) {
 
 ; Builds the window without showing it, and returns the height it needs.
 PR_Build() {
-    global PR_Gui, PR_Rows, PR_Status, PR_ShowKeys, SK_SyncNotice
+    global PR_Gui, PR_Rows, PR_Status, PR_ShowKeys, SK_ImportNotice
     global PR_Ollama, PR_Custom, PR_Region, PR_AutoAI, PR_RawMT, PR_AllModels
 
     PR_Gui := Gui("+Resize +MinSize700x520", "Supervertaler Sidekick — AI providers")
@@ -158,9 +157,9 @@ PR_Build() {
     cw := Map("name", 104, "key", 268, "model", 178, "btn", 62)
     y  := 60
 
-    ; The start-up sync had to set a damaged locked key file aside (M6).
-    if (SK_SyncNotice != "") {
-        note := PR_Gui.Add("Text", "xm y" (y - 6) " w660 " PR_NoteColour, SK_SyncNotice)
+    ; What the start-up import did or could not do (M4, M5, M6).
+    if (SK_ImportNotice != "") {
+        note := PR_Gui.Add("Text", "xm y" (y - 6) " w660 " PR_NoteColour, SK_ImportNotice)
         note.GetPos(, , , &h)
         y += h + 4
     }
@@ -251,7 +250,9 @@ PR_Build() {
     PR_Status := PR_Gui.Add("Text", "xm y+14 w660 r3",
                             "Each model list starts with the few worth "
                             "recommending. Models, or Show all models, adds "
-                            "everything your key can use.")
+                            "everything your key can use. Keys are saved on "
+                            "this computer only, locked to your Windows "
+                            "sign-in.")
     ; ... unless something is wrong with what AI menu actions use.
     said := AI_Ini(SettingsFile(), "AI", "Provider", "anthropic")
     id := PR_AIChosen()
@@ -418,12 +419,13 @@ PR_AddRow(e, y, cw) {
         PR_Gui.Add("Text", "x+6 y" (y + 4) " w" cw["key"] " cGray",
                    "free, no key needed")
     } else {
-        ; The shared key file, then the locked one, then settings.ini.
+        ; The locked key file, else a plain copy not yet imported.
         found := SK_Find(id)
         key := (found["status"] = "present") ? found["key"] : ""
         ; A key stored but not unlockable here gets M1 under its box
         ; (PR_AddNote), and its empty box is not a removal (PR_Save).
         row["note"] := SK_Note(found, id)
+        row["was"] := key                    ; PR_Save saves only a changed key
         ; Two fields, one masked and one not; the checkbox swaps them.
         row["masked"] := PR_Gui.Add("Edit", "x+6 y" y " w" cw["key"]
                                           . " h22 Password", key)
@@ -836,8 +838,7 @@ PR_Save() {
     global PR_Rows, PR_Status, PR_AutoAI, PR_RawMT
 
     ini := SettingsFile()
-    shared := (SK_File() != "")
-    notShared := ""
+    notSaved := [], keyNote := ""
 
     try {
         PR_ApplyEndpoints()
@@ -846,21 +847,25 @@ PR_Save() {
 
         for id, row in PR_Rows {
             IniWrite(row["on"].Value ? "1" : "0", ini, "QuickTrans", id)
-            ; A box left empty over a key that can't be read here (M1) is not
+            ; Only a key changed in this window is saved: the others are
+            ; where they were, and a save that cannot reach the key file
+            ; then waits for it once, not once per provider. That also means
+            ; a box left empty over a key that can't be read here (M1) is not
             ; a removal: that key was never shown, so every copy of it stays
             ; until a new one is pasted.
             if (row.Has("masked")
-                && !(row["note"] != "" && Trim(PR_KeyValue(row)) = "")) {
-                IniWrite(Trim(PR_KeyValue(row)), ini, "Keys", id)
-                ; ... and to the file the Supervertaler plugins read, so a key
-                ; pasted here is a key pasted everywhere.
+                && !(Trim(PR_KeyValue(row)) == Trim(row["was"]))) {
+                ; To the locked key file the Supervertaler plugins read too,
+                ; so a key pasted here is a key pasted everywhere - and
+                ; nowhere else: settings.ini no longer holds keys.
                 if SK_KeySet(id, PR_KeyValue(row)) {
+                    row["was"] := PR_KeyValue(row)
                     if (row["note"] != "") {          ; replaced: M1 no longer applies
                         row["note"] := ""
                         try row["noteCtl"].Visible := false
                     }
-                } else if shared
-                    notShared .= (notShared = "" ? "" : ", ") row["on"].Text
+                } else
+                    notSaved.Push(row["on"].Text)
             }
             if row.Has("model")
                 IniWrite(Trim(row["model"].Text), ini, "QuickTrans",
@@ -873,12 +878,22 @@ PR_Save() {
         return
     }
 
+    ; A key that could not be locked is not saved, and is said not to be.
+    for name in notSaved
+        keyNote .= (A_Index = 1 ? "" : A_Index = notSaved.Length ? " and " : ", ") name
+    if (notSaved.Length = 1)
+        keyNote := "The " keyNote " key was not saved: it could not be locked "
+                 . "to this computer, so nothing about it has changed. Try "
+                 . "again in a moment. Everything else is saved. "
+    else if (notSaved.Length > 1)
+        keyNote := "The " keyNote " keys were not saved: they could not be "
+                 . "locked to this computer, so nothing about them has "
+                 . "changed. Try again in a moment. Everything else is saved. "
+
     active := QT_ActiveEngines().Length
-    PR_Status.Value := "Saved. " active " engine"
+    PR_Status.Value := (keyNote != "" ? keyNote : "Saved. ")
+                     . active " engine"
                      . (active = 1 ? "" : "s") " will be asked."
-                     . (notShared = "" ? ""
-                        : " Not saved in the key file the Supervertaler plugins "
-                        . "share, so they don't have it yet: " notShared ".")
                      . aiSaid
 }
 

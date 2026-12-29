@@ -8,6 +8,44 @@ This file starts on 2026-09-16. Anything before the entries below is in the git
 history rather than here, because reconstructing it after the fact would be
 guesswork.
 
+## 2026-12-29
+
+### Changed
+
+- **API keys are kept only in the locked key file.** A key you save in
+  **Settings → AI providers & keys…** now goes to
+  `C:\Users\<you>\AppData\Roaming\Supervertaler\api-keys.locked.json` and
+  nowhere else. That file is locked by Windows so that it opens only for your
+  Windows account, and Supervertaler for Trados and Supervertaler for memoQ
+  read and write the same one. Sidekick no longer writes keys to the shared
+  `api-keys.json` in the data folder or to `settings.ini`.
+- **Keys still lying about in plain text are locked and then removed.** When
+  Sidekick starts, it locks every key it finds in the data folder's
+  `settings\api-keys.json`, in the `[Keys]` section of `settings.ini` and in
+  an old `ChatGptAPI.ini`. It checks that each key reads back from the locked
+  file, and only then removes the plain copy: the key file is deleted, the
+  `[Keys]` entries are blanked, and `ChatGptAPI.ini` is deleted if it holds
+  nothing else. The providers window tells you once what was locked. If the
+  folder a key was in was ever shared or synced, replace that key at the
+  provider.
+- **A file that is not a valid key file is never deleted.** Nor is one that
+  holds two different keys for the same provider under two names, such as
+  `anthropic` and `claude`: Sidekick leaves it where it is and says which
+  provider, so that you can take out the key you do not use.
+- **A key that could not be saved is said not to be saved.** If the locked
+  file cannot be written, the providers window names the key instead of
+  showing "Saved", and the key that worked before still works. **Save** now
+  writes only the keys you changed in the window.
+
+### Fixed
+
+- **The key for a custom endpoint no longer disappears after Trados or memoQ
+  saves a key.** Sidekick stored it under a name the plugins rename when they
+  rewrite the key file; it now uses the name they use.
+- **No temporary copy of your keys in the data folder.** Changing the shared
+  key file used to pass through a temporary file beside it, in a folder that
+  may be synced.
+
 ## 2026-12-27
 
 ### Fixed

@@ -203,8 +203,8 @@ AI_WithdrawnNotice(provider, model) {
 }
 
 ; ---------------------------------------------------------------------------
-; Configuration. Keys live in settings.ini, which is gitignored — they never
-; enter the repository.
+; Configuration. API keys are not in settings.ini: they are in the locked key
+; file (lib\sharedkeys.ahk).
 ; ---------------------------------------------------------------------------
 AI_Config() {
     cfg := Map()
@@ -219,15 +219,15 @@ AI_Config() {
     if (cfg["model"] = "")
         cfg["model"] := providers[cfg["provider"]]["default_model"]
 
-    ; The shared key file, then the locked one, then settings.ini. A key that
-    ; is there but can't be unlocked on this computer comes back as "", with
-    ; the sentence to show instead in keyproblem.
+    ; The locked key file, else a plain copy that has not been imported yet.
+    ; A key that is there but can't be unlocked on this computer comes back
+    ; as "", with the sentence to show instead in keyproblem.
     cfg["key"] := SK_KeyFor(cfg["provider"], &problem)
     cfg["keyproblem"] := problem
 
-    ; Fall back to the old ChatGptAPI.ini so an existing install keeps working
-    ; without the user having to move their key by hand - but not past a key
-    ; that can't be read: the old one would only be refused by the provider.
+    ; Fall back to the old ChatGptAPI.ini for as long as it is there - the
+    ; start-up import locks its key and removes it - but not past a key that
+    ; can't be read: the old one would only be refused by the provider.
     if (cfg["key"] = "" && problem = "")
         cfg["key"] := AI_LegacyKey(cfg["provider"])
 
@@ -346,10 +346,7 @@ AI_Start(promptText, opts) {
     ; Never a request without a key - least of all in place of one that is
     ; stored but can't be read on this computer (problem says so).
     if (key = "") {
-        AI_Fail(problem != "" ? problem
-              : "No API key for " p["label"] ".`n`n"
-              . "Add one to settings.ini:`n`n"
-              . "[Keys]`n" provider "=your-key-here")
+        AI_Fail(problem != "" ? problem : SK_NoKey(provider))
         return
     }
 

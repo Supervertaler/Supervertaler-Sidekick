@@ -1,54 +1,65 @@
-; lib/sharedkeys.ahk — the API keys shared with Supervertaler for Trados and
-; Supervertaler for memoQ (Trados #108), and, from step 1 of "API keys locked
-; to the computer" (Plugin Core, docs/design/api-key-protection.md), their
-; locked copies.
+; lib/sharedkeys.ahk — the API keys Sidekick shares with Supervertaler for
+; Trados and Supervertaler for memoQ (Trados #108), as step 2 of "API keys
+; locked to the computer" keeps them (Plugin Core,
+; docs/design/api-key-protection.md): locked to the Windows account, outside
+; the data folder.
 ;
-; Two files during step 1:
-;
-;   * The plain file, <data root>\settings\api-keys.json: one key per
-;     provider, plain text, in the data folder - which is synced, backed up
-;     and copied whole, and every key in it goes along. Still read and
-;     written exactly as before, so a product not yet updated keeps working.
-;     Step 2 imports it into the locked file and removes it.
-;   * The locked file, %APPDATA%\Supervertaler\api-keys.locked.json: the
-;     same ids, each value locked by Windows to this Windows account (DPAPI),
-;     in the user's profile rather than the data folder. A copy of it opens
-;     for no other account and on no other computer.
+;   * The locked file, %APPDATA%\Supervertaler\api-keys.locked.json: one entry
+;     per provider, each value locked by Windows to this Windows account
+;     (DPAPI), in the user's profile. A copy of it opens for no other account
+;     and on no other computer. Every save goes here and nowhere else.
+;   * The plain file, <data root>\settings\api-keys.json: keys in clear text,
+;     in a data folder that is synced, backed up and copied whole. Sidekick
+;     never creates it and never writes a key into it. It is only something
+;     to import: left by an earlier version, written by a product not yet
+;     updated, handed out by a company, or typed by hand.
+;   * Sidekick's own old copies, settings.ini [Keys] and the legacy
+;     ChatGptAPI.ini: imported the same way, then blanked and deleted.
 ;
 ; The data root is where the other products keep everything, found the way
 ; they find it: %AppData%\Supervertaler\config.json -> "user_data_path".
 ;
-; Step 1, the same in every product:
+; Step 2, the same in every product:
 ;
-;   * A read takes the plain file's key when it has one, else the locked
-;     file's, else settings.ini [Keys] (Sidekick's own copy, as before).
+;   * A read takes the locked file's key when this account can unlock one,
+;     else the key in a plain file that is still there, else Sidekick's own
+;     copy - so a key whose import has not happened yet, or failed, still
+;     works.
 ;   * A key the locked file holds but this account cannot unlock is reported
 ;     by name - M1 under its box in the providers window, M2 when an action
-;     needs it - and ends the search. It is never shown as an empty box that
-;     a Save would clear, never sent to a provider blank, and never replaced
-;     by an older copy from settings.ini that the provider would turn down.
-;   * A save writes the plain file, then the locked one, each under the
-;     exclusive open the plugins take, so two products saving at once lose
-;     nothing. Always the plain file first: one order everywhere means no two
-;     products wait on each other, and a crash between the two writes leaves
-;     the plain file the newer one, which reads take and the next start locks.
-;   * At start-up SK_SyncLocked copies the plain keys into the locked file -
-;     adding and replacing, never removing.
+;     needs it. It is never shown as an empty box that a Save would clear,
+;     never sent to a provider blank, and never replaced by an older copy
+;     from settings.ini that the provider would turn down.
+;   * A save holds the plain file (when there is one), locks the key, and then
+;     takes that key out of the plain file, so the next import cannot put an
+;     older one back. If the key cannot be locked, nothing has changed and the
+;     save is reported as failed.
+;   * At start-up SK_ImportKeys locks every key in the plain file, reads each
+;     one back from the locked file, and only then deletes the plain file -
+;     the file it read, through the handle it read it with. Then the same for
+;     Sidekick's own copies.
+;   * Always the plain file first, then the locked file: one order everywhere
+;     means no two products wait on each other. Each is opened sharing only
+;     delete, so the file itself is the lock; a second product waits up to a
+;     second.
 ;
-; Nothing is cached: a lookup reads the files and unlocks one key, about a
-; millisecond, and a cache would go stale when another product changes a key.
+; Nothing is cached: a lookup reads the files and unlocks one key, well under
+; a millisecond, and a cache would go stale when another product changes a
+; key.
 ;
-; Provider ids differ in one place: Sidekick says "anthropic", the plugins say
-; "claude". Everything else - openai, gemini, mistral, deepseek, openrouter -
-; is the same word. Machine-translation keys (google, microsoft, deepl,
-; modernmt) are Sidekick's own and are stored under their own names.
+; Provider ids are the plugins': Sidekick's "anthropic" is stored as "claude"
+; and its "custom" as "custom_openai", which is what Plugin Core calls them
+; and renames them to whenever it rewrites the file. Everything else -
+; openai, gemini, mistral, deepseek, openrouter - is the same word.
+; Machine-translation keys (google, microsoft, deepl, modernmt) are stored
+; under their own names.
 
 ; Where a missing or unreadable key is entered, as the messages name it.
 global SK_Place := "Settings → AI providers"
 
-; Set by SK_SyncLocked when it had to set a damaged locked file aside (M6);
+; What the start-up import has to tell the user (M4, M5, M6 and the like);
 ; shown in the providers window for the rest of the session.
-global SK_SyncNotice := ""
+global SK_ImportNotice := ""
 
 ; Path of the shared file, or "" when there is no data root to find.
 SK_File() {
@@ -75,90 +86,175 @@ SK_LockedFile() {
     return (appData = "") ? "" : RTrim(appData, "\") "\Supervertaler\api-keys.locked.json"
 }
 
-; Sidekick's id for a provider -> the id the shared file uses.
+; A provider's id as every product stores it: lower case, and the plugins'
+; word where there are two for one provider.
+SK_Canonical(id) {
+    static alias := Map("anthropic", "claude", "xai", "grok", "x.ai", "grok", "custom", "custom_openai")
+    k := StrLower(Trim(id, " `t`r`n"))
+    return alias.Has(k) ? alias[k] : k
+}
+
+; The id as stored and looked up. One with a colon is a product's private key
+; ("trados:custom_openai:Acme server"): kept as given, and in the locked file
+; only.
 SK_Id(id) {
-    static alias := Map("anthropic", "claude")
-    return alias.Has(id) ? alias[id] : id
+    return InStr(id, ":") ? id : SK_Canonical(id)
 }
 
 ; The name a user knows a provider by, as the plugins name it in the same
-; sentences.
+; sentences; for a private id, the profile's own name.
 SK_Name(id) {
-    static names := ""
-    if !IsObject(names) {
-        names := Map()
-        names.CaseSense := false
-        names.Set("claude", "Anthropic", "anthropic", "Anthropic",
-            "openai", "OpenAI", "gemini", "Gemini", "grok", "xAI",
-            "mistral", "Mistral", "deepseek", "DeepSeek",
-            "openrouter", "OpenRouter", "custom", "Custom OpenAI",
-            "custom_openai", "Custom OpenAI", "ollama", "Ollama",
-            "deepl", "DeepL", "google", "Google Translate",
-            "microsoft", "Microsoft Translator", "modernmt", "ModernMT")
+    static names := Map("claude", "Anthropic", "openai", "OpenAI", "gemini", "Gemini",
+        "grok", "xAI", "mistral", "Mistral", "deepseek", "DeepSeek",
+        "openrouter", "OpenRouter", "custom_openai", "Custom OpenAI", "ollama", "Ollama",
+        "deepl", "DeepL", "google", "Google Translate",
+        "microsoft", "Microsoft Translator", "modernmt", "ModernMT")
+    if InStr(id, ":") {
+        parts := StrSplit(id, ":", , 3)
+        return (parts.Length = 3) ? parts[3] : id
     }
-    return names.Has(id) ? names[id] : id
+    k := SK_Canonical(id)
+    return names.Has(k) ? names[k] : k
 }
 
 ; ---------------------------------------------------------------------------
 ; Reading
 ; ---------------------------------------------------------------------------
 
-; The whole plain file as a Map, empty when absent or unreadable.
-SK_Load() {
-    file := SK_File()
-    if (file = "")
-        return Map()
-    f := SK_Open(file, "r", &why)
-    if !f
-        return Map()
+; A file's bytes, read in one go and let go of at once. why is "" when read,
+; "missing" when there is no such file, "unavailable" when it could not be
+; opened even after waiting out a writer.
+;
+; Critical from open to close: a save started by a click or a timer while
+; this thread sat between the two would wait a second for a file its own
+; script holds, and then fail.
+SK_ReadBytes(path, &why) {
+    why := "missing"
+    if (path = "" || !FileExist(path))
+        return ""
+    wasCritical := A_IsCritical
+    Critical
     try {
-        raw := SK_Decode(SK_ReadAll(f))
-        data := (StrLen(Trim(raw, " `t`r`n")) = 0) ? Map() : Jxon_Load(&raw)
-        return (data is Map) ? data : Map()
+        f := SK_Open(path, "r", &why)
+        if !f
+            return ""
+        try
+            return SK_ReadAll(f)
+        finally
+            f.Close()
     } catch {
-        return Map()
+        why := "unavailable"
+        return ""
     } finally {
-        f.Close()
+        Critical(wasCritical)
     }
+}
+
+; The plain file as id -> key, canonical ids; empty when there is none. False
+; when a file is there but could not be read. Read forgivingly, as Plugin Core
+; reads it, so a file typed by hand still gives up its keys.
+SK_TryLoadPlain(&keys) {
+    keys := SK_NewMap()
+    raw := SK_ReadBytes(SK_File(), &why)
+    if (why = "missing")
+        return true
+    if (why != "")
+        return false
+    keys := SK_ParsePlain(SK_Decode(raw))
+    return true
+}
+
+; Every "id": "value" pair in a text, whatever surrounds it. Ids starting
+; with "_" (the comment) are left out.
+SK_ParsePlain(text) {
+    keys := SK_NewMap()
+    pos := 1
+    while (pos := RegExMatch(text, '"([^"\\]++)"\s*+:\s*+"((?:[^"\\]++|\\.)*+)"', &m, pos)) {
+        pos += m.Len
+        if (SubStr(m[1], 1, 1) != "_")
+            keys[SK_Canonical(m[1])] := StrReplace(StrReplace(m[2], '\"', '"'), "\\", "\")
+    }
+    return keys
 }
 
 ; What a lookup found, as a Map:
 ;   status  "present", "absent" or "unreadable"
 ;   key     when present
 ;   why     when unreadable: "refused" (Windows would not unlock the entry),
-;           "damaged" (the locked file is not valid JSON) or "unavailable"
-;           (it could not be opened, even after waiting out a writer)
-;   file    when unreadable: the locked file's path, for the messages
+;           "damaged" (the locked file is not valid JSON), "unavailable"
+;           (it could not be opened, even after waiting out a writer) or
+;           "plain" (a plain file is there but could not be opened)
+;   file    when unreadable: the file's path, for the messages
 ; Never throws: if something unforeseen does, "unreadable" is the honest
 ; answer, since "none set" would send the user to paste a key that is there.
 SK_Find(id) {
     k := SK_Id(id)
     path := SK_LockedFile()
     try {
-        data := SK_Load()
-        if (data.Has(k) && Trim(data[k]) != "")
-            return Map("status", "present", "key", Trim(data[k]))
+        if (Trim(k) = "")
+            return Map("status", "absent")
+        plainPath := InStr(k, ":") ? "" : SK_File()
 
-        read := SK_ReadLocked(path)
-        if (read["why"] != "")
-            return Map("status", "unreadable", "why", read["why"], "file", path)
+        ; Asked before the locked file is read. With no plain file now, a key
+        ; that is not in the locked file either is not there, and one read
+        ; settles it. With one, see the second pass below.
+        plainThere := plainPath != "" && FileExist(plainPath) != ""
+        plainUnread := false
 
-        blob := read["map"].Has(k) ? read["map"][k] : ""
-        if (Trim(blob) != "") {
-            if !SK_Unlock(blob, &key, &err) {
+        Loop 2 {
+            ; The locked file decides whenever this account can unlock its key.
+            read := SK_ReadLocked(path)
+            blob := (read["why"] = "" && read["map"].Has(k)) ? Trim(read["map"][k]) : ""
+            entry := (blob != "")
+            err := 0
+            if (entry && SK_Unlock(blob, &key, &err)) {
+                if (Trim(key) != "")
+                    return Map("status", "present", "key", Trim(key))
+                entry := false              ; unlocks to nothing: no key
+            }
+
+            if (A_Index = 1 && plainThere) {
+                ; Otherwise a plain file that is still there: one the import
+                ; has not taken yet, or could not.
+                plainUnread := !SK_TryLoadPlain(&plain)
+                if (plain.Has(k) && Trim(plain[k]) != "")
+                    return Map("status", "present", "key", Trim(plain[k]))
+
+                ; Not there - but the two files were read at different
+                ; moments. Another product's import may have locked the key
+                ; and deleted the plain file in between. It writes the locked
+                ; file first, so one more look at that settles it either way.
+                continue
+            }
+
+            if (read["why"] != "") {
+                ; The locked file itself cannot be read. A key still in
+                ; Sidekick's own settings.ini was never confirmed locked - the
+                ; import blanks it once it is - so it is the working key.
+                own := Trim(AI_Ini(SettingsFile(), "Keys", id, ""))
+                if (own != "")
+                    return Map("status", "present", "key", own)
+                return Map("status", "unreadable", "why", read["why"], "file", path)
+            }
+            if entry {
                 SK_Log("api-keys.locked.json: the " k " key cannot be unlocked by this Windows account ("
                      . (err ? Format("Windows error 0x{:08X}", err) : "not base64") ").")
                 return Map("status", "unreadable", "why", "refused", "file", path)
             }
-            if (Trim(key) != "")
-                return Map("status", "present", "key", Trim(key))
+            ; A plain file that is there but could not be opened may well hold
+            ; this key, so it is "cannot be read", naming the file.
+            if plainUnread {
+                SK_Log("api-keys.json could not be opened, so whether it holds a " k " key is not known.")
+                return Map("status", "unreadable", "why", "plain", "file", plainPath)
+            }
+            break
         }
     } catch Error as e {
         SK_Log("API key lookup failed: " e.Message)
         return Map("status", "unreadable", "why", "unavailable", "file", path)
     }
 
-    ; Sidekick's own copy, as before the shared file existed.
+    ; Sidekick's own copy, until the import has locked it and blanked it.
     own := Trim(AI_Ini(SettingsFile(), "Keys", id, ""))
     return (own != "") ? Map("status", "present", "key", own) : Map("status", "absent")
 }
@@ -172,11 +268,17 @@ SK_Key(id) {
 ; SK_Key, plus why not: when a key is stored but cannot be unlocked here,
 ; returns "" and sets problem to the sentence to show instead of calling the
 ; provider (M2). When there simply is none, problem is "" and the caller says
-; so in its own words, as before.
+; so (SK_NoKey).
 SK_KeyFor(id, &problem) {
     found := SK_Find(id)
     problem := SK_Problem(found, id)
     return (found["status"] = "present") ? found["key"] : ""
+}
+
+; The sentence for a key that no store has at all, as the plugins say it.
+SK_NoKey(id) {
+    global SK_Place
+    return "No API key set for " SK_Name(id) ". Add one in " SK_Place "."
 }
 
 ; M2 - the sentence for an action that needs a key it cannot unlock; "" when
@@ -193,6 +295,9 @@ SK_Problem(found, id) {
         case "unavailable":
             return "Can't use your " name " key – the file holding your locked API keys could not be opened: "
                  . found["file"] ". Try again in a moment."
+        case "plain":
+            return "Can't use your " name " key – the API key file " found["file"]
+                 . " could not be read (another program has it open, or you have no permission to read it). Try again in a moment."
         default:
             return "Can't use your " name " key – it can't be read on this computer (saved under another Windows sign-in, "
                  . "or your Windows password was reset). Paste it in again in " SK_Place "."
@@ -213,6 +318,9 @@ SK_Note(found, id) {
         case "unavailable":
             return "Your " name " key can't be read just now – the file holding your locked API keys could not be opened: "
                  . found["file"] "."
+        case "plain":
+            return "Your " name " key can't be read just now – the API key file " found["file"]
+                 . " could not be read (another program has it open, or you have no permission to read it)."
         default:
             return "Your " name " key can't be read on this computer – it was saved under another Windows sign-in, "
                  . "or your Windows password was reset. Paste the key in again; nothing else is affected."
@@ -230,18 +338,13 @@ SK_DamagedNotice(setAside) {
 ; waiting out a writer is "unavailable". Either way every key in it counts as
 ; unreadable, not absent.
 SK_ReadLocked(path) {
-    none := Map("map", SK_NewMap(), "why", "")
-    if (path = "" || !FileExist(path))
-        return none
-    f := SK_Open(path, "r", &why)
-    if !f {
-        if (why = "missing")
-            return none
+    raw := SK_ReadBytes(path, &why)
+    if (why = "missing")
+        return Map("map", SK_NewMap(), "why", "")
+    if (why != "") {
         SK_Log("api-keys.locked.json could not be opened.")
         return Map("map", SK_NewMap(), "why", "unavailable")
     }
-    try raw := SK_ReadAll(f)
-    finally f.Close()
     if SK_ParseLocked(SK_Decode(raw), &entries)
         return Map("map", entries, "why", "")
     SK_Log("api-keys.locked.json is damaged (not valid JSON): every key in it counts as unreadable until the next save sets it aside.")
@@ -249,70 +352,95 @@ SK_ReadLocked(path) {
 }
 
 ; ---------------------------------------------------------------------------
-; Writing
+; Saving
 ; ---------------------------------------------------------------------------
 
-; Saves one key (an empty key removes it): the plain file, then the locked
-; file. Returns true when the save took; false when there is no data root
-; (settings.ini still has it) or the plain file could not be written.
+; Saves one key (an empty key removes it) in the locked file - and nowhere
+; else. Returns false only when the save did not take, and then nothing has
+; changed: the key that worked before still works. The caller shows it as a
+; failed save.
 ;
 ; A key already stored with this exact value needs no write, and that is a
 ; success: the providers window saves every box on Save, touched or not.
 ;
-; In step 1 the plain file decides, so a key written there is saved even if
-; the locked write fails; that is logged, and the next start's sync repeats
-; it. A removal needs both files, because a key left in the locked file would
-; still be read. An empty save never removes a key this account cannot
-; unlock: the user never saw it - its box was empty - so it stays until a new
-; key replaces it.
+; An empty save never removes a key this account cannot unlock: the user
+; never saw it - its box was empty - so it stays until a new key replaces it.
+;
+; Sidekick's own old copy in settings.ini [Keys] is blanked once the locked
+; file has the key: left there, a removed key would come back from it.
 SK_KeySet(id, key) {
-    file := SK_File()
-    if (file = "")
-        return false
     k := SK_Id(id)
-    key := Trim(key)
+    if (Trim(k) = "")
+        return false
+    key := Trim(key, " `t`r`n")
 
-    ; Critical: a second save in this script (a second click on Save, say)
-    ; would otherwise interrupt this one while it waits on a file, then wait
-    ; itself for the file this thread holds and cannot let go of until it
-    ; resumes.
+    ; Critical: a second save in this script (a second click on Save, a timer)
+    ; would otherwise interrupt this one while it holds a file, then wait
+    ; itself for the file this thread cannot let go of until it resumes.
     wasCritical := A_IsCritical
     Critical
     try {
-        if (SK_Update(file, false, (data) => SK_SetPlain(data, k, key), &setAside) < 0)
+        if !SK_SetShared(k, key)
             return false
-        if SK_SetLocked(k, key)
-            return true
-        if (key = "")
-            return false
-        SK_Log("The " k " key is saved in api-keys.json but not yet locked to this computer; the next start locks it.")
-        return true
+        return SK_ClearOwn(id, key)
+    } catch Error as e {
+        SK_Log("The " k " key was not saved: " e.Message)
+        return false
     } finally {
         Critical(wasCritical)
     }
 }
 
-; The plain half of SK_KeySet. Entries Sidekick does not know are kept.
-SK_SetPlain(data, k, key) {
-    if (key = "") {
-        if !data.Has(k)
+; The shared half of SK_KeySet, in Plugin Core's order. A plain file that is
+; still there - its import has not happened yet or failed, or a product not
+; yet updated wrote it - is held while the key is locked, and the saved key
+; is then taken out of it: left in, the next start's import would lock the
+; older key over the one just saved. The locked file is written first, so a
+; save that fails leaves the plain file untouched and its key still read.
+SK_SetShared(k, key) {
+    plainPath := InStr(k, ":") ? "" : SK_File()
+    if (plainPath = "")
+        return SK_SetLocked(k, key)
+
+    st := {held: false, locked: false}
+    plain := SK_UpdatePlain(plainPath, TakeOut)
+
+    if st.held {
+        if (st.locked && plain < 0)
+            SK_Log("The " k " key is saved, but the older one could not be taken out of api-keys.json. "
+                 . "Save it again, or the next start puts the older one back.")
+        return st.locked && plain >= 0
+    }
+
+    if (plain < 0) {
+        ; The plain file is there but cannot be changed: read-only (a key file
+        ; a company handed out), or in use. If it has nothing else to say
+        ; about this key, the save can go past it. If it holds another key
+        ; for this provider, the next start's import would put that one back
+        ; over this save, so the save is refused; nothing has changed.
+        if (SK_TryLoadPlain(&there) && (!there.Has(k) || (key != "" && Trim(there[k]) == key)))
+            return SK_SetLocked(k, key)
+        SK_Log("The " k " key was not saved: " plainPath " holds another key for it and could not be changed"
+             . " (read-only, or in use). Delete that file, or take the key out of it, and save again.")
+        return false
+    }
+
+    return SK_SetLocked(k, key)             ; no plain file: the ordinary case
+
+    TakeOut(keys) {
+        st.held := true
+        st.locked := SK_SetLocked(k, key)
+        if (!st.locked || !keys.Has(k))
             return false
-        data.Delete(k)
+        keys.Delete(k)
         return true
     }
-    if (data.Has(k) && data[k] == key)
-        return false
-    data[k] := key
-    if !data.Has("_comment")
-        data["_comment"] := "API keys shared by Supervertaler for Trados, Supervertaler for memoQ and Supervertaler Sidekick. One key per provider; edit by hand or in any product's settings."
-    return true
 }
 
-; The locked half of SK_KeySet: true when the locked file now says what was
-; asked.
+; The locked half: true when the locked file now says what was asked.
 SK_SetLocked(k, key) {
     out := {refused: false}
-    written := SK_Update(SK_LockedFile(), true, LockOne, &setAside)
+    written := SK_Update(SK_LockedFile(), LockOne, &setAside)
     if out.refused
         SK_Log("Windows would not lock the " k " key.")
     return written >= 0 && !out.refused
@@ -338,102 +466,706 @@ SK_SetLocked(k, key) {
     }
 }
 
-; The step-1 start-up sync: every key in the plain file is copied into the
-; locked file where that lacks it or holds something else - a different key,
-; or one this account cannot unlock. It adds and replaces, never removes, so
-; a damaged, empty or half-written plain file cannot empty the locked one.
+; Blanks settings.ini's own copy of a key that has just been saved. False
+; only for a removal that could not blank it: the key would still be read
+; from there. A new key is saved whether or not the old copy could be
+; blanked, since the locked file is read first; the next start blanks it.
+SK_ClearOwn(id, key) {
+    ini := SettingsFile()
+    if (Trim(AI_Ini(ini, "Keys", id, "")) = "")
+        return true
+    try {
+        IniWrite("", ini, "Keys", id)
+        return true
+    } catch {
+        SK_Log("settings.ini could not be changed, so its old copy of the " SK_Id(id) " key is still there.")
+        return key != ""
+    }
+}
+
+; One read-modify-write of a plain file that is already there, through one
+; handle that shares only delete. Never creates the file: with none there,
+; mutate is not called. Returns 1 written, 0 nothing needed writing (or no
+; file), -1 the file is there but could not be changed.
 ;
-; The plain file is held - others may read it, not write it - until the
-; locked file is written. Otherwise a key another product saves in between
-; (plain file, then locked file) could be overwritten in the locked file by
-; the older value read here. Plain file first, then locked file: the order
-; every writer takes, so none waits on another.
+; Changed in place, never by a temporary file renamed over it: the data
+; folder may be synced, a temporary copy would be one more file of unlocked
+; keys for a sync tool to upload, and a rename could land on a file that same
+; tool has just delivered, which nobody has read.
+SK_UpdatePlain(path, mutate) {
+    h := SK_OpenHeld(path, 0xC0000000, &err)        ; GENERIC_READ | GENERIC_WRITE
+    if !h {
+        if (err = 2 || err = 3 || !FileExist(path))
+            return 0
+        SK_Log("api-keys.json could not be opened to change it (" SK_WinMessage(err) ").")
+        return -1
+    }
+    try {
+        raw := SK_HandleRead(h)
+        keys := SK_ParsePlain(SK_Decode(raw))
+        if !mutate(keys)
+            return 0
+        text := SK_RenderPlain(keys)
+        bytes := Buffer(StrPut(text, "UTF-8"))
+        size := StrPut(text, bytes, "UTF-8") - 1
+        SK_WriteInPlace(h, bytes, size, raw.Size)
+        return 1
+    } catch Error as e {
+        SK_Log("api-keys.json not changed: " e.Message)
+        return -1
+    } finally {
+        DllCall("CloseHandle", "Ptr", h)
+    }
+}
+
+; Replaces the contents of an open file without making another file and
+; without ever emptying this one. The new text goes over the old in a single
+; write, padded with spaces to the old length when it is shorter, and only
+; then is the file cut to size. Killed between the two, it is the new keys
+; followed by blanks, which is still a valid key file; killed before the
+; write, the old file.
+SK_WriteInPlace(h, bytes, size, oldSize) {
+    all := bytes, n := size
+    if (size < oldSize) {
+        all := Buffer(oldSize, 0x20), n := oldSize
+        DllCall("RtlMoveMemory", "Ptr", all, "Ptr", bytes, "UPtr", size)
+    }
+    if (!DllCall("SetFilePointerEx", "Ptr", h, "Int64", 0, "Ptr", 0, "UInt", 0, "Int")
+        || !DllCall("WriteFile", "Ptr", h, "Ptr", all, "UInt", n, "UInt*", &wrote := 0, "Ptr", 0, "Int")
+        || wrote != n)
+        throw OSError()
+    DllCall("FlushFileBuffers", "Ptr", h)
+    if (n != size) {
+        if (!DllCall("SetFilePointerEx", "Ptr", h, "Int64", size, "Ptr", 0, "UInt", 0, "Int")
+            || !DllCall("SetEndOfFile", "Ptr", h, "Int"))
+            throw OSError()
+        DllCall("FlushFileBuffers", "Ptr", h)
+    }
+}
+
+; What is left of a plain file after a save has taken its key out, byte for
+; byte as Plugin Core writes it. Written only over a plain file that was
+; already there. Valid JSON also with no key left, or the import would not
+; take it for a key file and would leave it lying there.
+SK_RenderPlain(keys) {
+    ids := SK_SortedIds(keys)
+    out := "{`r`n  `"_comment`": `"API keys waiting to be locked to this computer by Supervertaler for Trados, "
+         . "Supervertaler for memoQ or Supervertaler Sidekick at its next start.`"" (ids.Length ? "," : "") "`r`n"
+    for i, id in ids
+        out .= '  "' SK_EscapePlain(id) '": "' SK_EscapePlain(keys[id]) '"' (i < ids.Length ? "," : "") "`r`n"
+    return out "}`r`n"
+}
+
+SK_EscapePlain(s) {
+    return StrReplace(StrReplace(s, "\", "\\"), '"', '\"')
+}
+
+; ---------------------------------------------------------------------------
+; The start-up import
+; ---------------------------------------------------------------------------
+
+; Everything Sidekick does about keys when it starts: the shared plain file,
+; then its own old copies. Whatever there is to tell the user is kept in
+; SK_ImportNotice for the providers window - never a pop-up - and logged.
+; Nothing here may stop Sidekick starting.
 ;
-; Returns Map("locked", n, "failed", bool, "notice", M6 or ""). A failure
-; leaves the plain file deciding, and the next start tries again. Costs one
-; unlock per plain key to compare, a fraction of a millisecond each, and a
-; write only when something changed.
-SK_SyncLocked() {
-    global SK_SyncNotice
-    result := Map("locked", 0, "failed", false, "notice", "")
+; Cost: with no plain file and nothing in settings.ini [Keys], a failed open
+; and one read of an .ini section. Otherwise one lock or unlock per key, a
+; fraction of a millisecond each. Up to about two seconds when another
+; product holds one of the files at that moment.
+SK_ImportKeys() {
+    global SK_ImportNotice
+    notice := ""
+    for step in [SK_ImportPlain, SK_ImportOwn] {
+        try {
+            said := step()["notice"]
+            if (said != "")
+                notice .= (notice = "" ? "" : " ") said
+        } catch Error as e {
+            SK_Log("API keys not imported: " e.Message)
+        }
+    }
+    SK_ImportNotice := notice
+    return notice
+}
+
+; The step-2 import of the shared plain file. Every key in it is locked to
+; this Windows account, replacing what the locked file holds for that
+; provider - the plain file is something somebody put there, so it is the
+; newer. Each one is then read back from the locked file on disk and
+; compared, and only when every key has come back is the plain file deleted:
+; deleted, not moved to the Recycle Bin and not overwritten first.
+;
+; Nothing is deleted before it is safe elsewhere. If a key cannot be locked,
+; the locked file cannot be written, or a key does not read back, the plain
+; file stays exactly as it is, its keys are still read, and the next start
+; tries again (M5). If the delete itself fails, the keys are locked already.
+; A file that is not a valid key file is never deleted: the keys that can be
+; made out in it are locked, since that only adds, and the file is left for
+; the user to look at.
+;
+; Several products starting at once: the plain file is held, closed to every
+; other reader and writer, from the read to the delete; a second product
+; waits up to a second, then finds no file and has nothing to do.
+;
+; Returns Map("imported", n, "failed", bool, "notice", sentence or "").
+SK_ImportPlain() {
+    result := Map("imported", 0, "failed", false, "notice", "")
     plainPath := SK_File()
-    lockedPath := SK_LockedFile()
-    if (plainPath = "" || lockedPath = "")
+    if (plainPath = "")
         return result
 
     wasCritical := A_IsCritical
     Critical
+    h := 0
     try {
-        f := SK_Open(plainPath, "r -wd", &why)
-        if !f {
-            if (why = "unavailable") {
-                result["failed"] := true
-                SK_Log("api-keys.json could not be opened: no key locked to this computer; the next start tries again.")
-            }
-            return result
-        }
-        try {
-            text := SK_Decode(SK_ReadAll(f))
-            try plain := (StrLen(Trim(text, " `t`r`n")) = 0) ? Map() : Jxon_Load(&text)
-            catch {
-                plain := ""
-            }
-            if !(plain is Map) {
-                result["failed"] := true
-                SK_Log("api-keys.json is not valid JSON: no key locked from it; the next start tries again.")
-                return result
-            }
-            if (plain.Count = 0)
-                return result
+        ; A temporary file a killed writer left beside the plain file holds
+        ; plain keys too. Sidekick no longer makes any; a product not yet
+        ; updated does.
+        SK_SweepAbandoned(plainPath)
 
-            counts := {locked: 0, refused: false}
-            written := SK_Update(lockedPath, true, LockPlain, &setAside)
-            result["locked"] := (written > 0) ? counts.locked : 0
-            result["failed"] := counts.refused || written < 0
-            if (setAside != "") {
-                result["notice"] := SK_DamagedNotice(setAside)
-                SK_SyncNotice := result["notice"]
-            }
-            if result["failed"]
-                SK_Log("Not every key in api-keys.json could be locked to this computer; the next start tries again.")
-            else if (result["locked"] > 0)
-                SK_Log("API keys: " result["locked"] " locked to this computer.")
-            return result
-        } finally {
-            f.Close()
+        ; To read, and to delete afterwards through this same handle: what is
+        ; deleted is then the file that was read, not whatever has the name
+        ; by then. Without the right to delete it, its keys can still be read
+        ; and locked; the delete then fails and says so.
+        h := SK_OpenHeld(plainPath, 0x80010000, &err)       ; GENERIC_READ | DELETE
+        if (!h && err = 5)
+            h := SK_OpenHeld(plainPath, 0x80000000, &err)
+        if !h {
+            ; None, or another product was importing it and has finished.
+            if (err = 2 || err = 3 || !FileExist(plainPath))
+                return result
+            return SK_Report(result, true, SK_ImportFailed(plainPath, "the file could not be opened: " SK_WinMessage(err)))
         }
+        SK_ImportHeld(plainPath, h, result)
     } catch Error as e {
-        ; Runs at start-up: nothing here may stop Sidekick starting.
-        SK_Log("Keys not locked to this computer: " e.Message)
-        result["failed"] := true
-        return result
+        SK_Report(result, true, SK_ImportFailed(plainPath, e.Message))
     } finally {
+        if h
+            DllCall("CloseHandle", "Ptr", h)
         Critical(wasCritical)
     }
 
-    LockPlain(entries) {
-        counts.locked := 0
-        counts.refused := false
-        for id, value in plain {
-            if (SubStr(id, 1, 1) = "_" || !(value is String) || Trim(value) = "")
-                continue
-            want := Trim(value)
-            if (entries.Has(id) && SK_Unlock(entries[id], &have, &err) && have == want)
+    ; The file that was read is gone. One that a sync tool or an editor put
+    ; under the same name meanwhile was not read, so it was not deleted
+    ; either: it is there for the next start.
+    if (!result["failed"] && FileExist(plainPath))
+        SK_Log("Another api-keys.json arrived while the previous one was being locked; it is locked at the next start.")
+    return result
+}
+
+; The import proper, with the plain file held by the caller.
+SK_ImportHeld(plainPath, h, result) {
+    valid := SK_ReadPlainForImport(SK_Decode(SK_HandleRead(h)), &keys, &clash)
+    n := keys.Count
+
+    setAside := "", said := ""
+    if (n > 0) {
+        why := SK_LockAndReadBack(keys, &setAside, &replaced)
+        if (why != "")
+            return SK_Report(result, true, SK_WithDamaged(SK_ImportFailed(plainPath, why), setAside))
+        result["imported"] := n
+        said := SK_ReplacedNotice(replaced)
+    }
+
+    if (clash != "") {
+        ; Two spellings of one provider, two different keys. Which one the
+        ; user means cannot be known here, so neither is locked and the file
+        ; stays: deleting it would lose one of them without a word.
+        return SK_Report(result, true, SK_WithDamaged(
+            "The file " plainPath " holds two different keys for " clash
+            . ", so it has been left where it is and neither has been locked. Take out the one you do not use."
+            . (n > 0 ? " The other " SK_Count(n) " in it " (n = 1 ? "is" : "are") " locked to this computer." : "")
+            . said, setAside))
+    }
+
+    if !valid {
+        return SK_Report(result, true, SK_WithDamaged(
+            "The file " plainPath " is not a valid API key file, so it has been left where it is. "
+            . (n > 0 ? "The " SK_Count(n) " found in it " (n = 1 ? "is" : "are") " locked to this computer; check the file, then delete it."
+                     : "Correct it, or delete it if you no longer need it.")
+            . said, setAside))
+    }
+
+    ; Through the handle that read it, and while that is still held. Nobody
+    ; can open the file between the read and the delete, and a file that was
+    ; renamed over its name in that moment is not the one deleted.
+    err := SK_DeleteHeld(h)
+    if err {
+        return SK_Report(result, true, SK_WithDamaged(
+            "Your API keys from " plainPath " are locked to this computer, but the file could not be removed ("
+            . SK_WinMessage(err) "). Supervertaler tries again at its next start; you can also delete the file yourself."
+            . said, setAside))
+    }
+
+    if (n > 0)
+        SK_Report(result, false, SK_WithDamaged(SK_LockedNotice(n, plainPath, "removed the file") said, setAside))
+    else if (setAside != "")
+        result["notice"] := SK_DamagedNotice(setAside)
+}
+
+; Locks each key into the locked file, then reads the file back from disk and
+; unlocks each one. "" when every key came back as it went in; otherwise why
+; not, for M5. Never a key in the reason. replaced lists the providers whose
+; key was already locked here, readable, and different: the file's key wins,
+; and the user is told.
+SK_LockAndReadBack(keys, &setAside, &replaced) {
+    st := {refused: 0, over: []}
+    written := SK_Update(SK_LockedFile(), LockAll, &setAside)
+    replaced := st.over
+
+    if (written < 0)
+        return "the locked key file could not be written"
+    if (st.refused > 0)
+        return "Windows would not lock " SK_Count(st.refused)
+    return SK_ReadBackProblem(keys)
+
+    LockAll(entries) {
+        st.refused := 0, st.over := []
+        changed := false
+        for kid, want in keys {
+            had := (entries.Has(kid) && SK_Unlock(entries[kid], &have, &err)) ? have : ""
+            if (had == want)
                 continue
             blob := SK_Lock(want)
             if (blob = "") {
-                counts.refused := true
+                st.refused++
                 continue
             }
-            entries[id] := blob
-            counts.locked++
+            entries[kid] := blob
+            changed := true
+            if (Trim(had, " `t`r`n") != "")
+                st.over.Push(SK_Name(kid))
         }
-        return counts.locked > 0
+        return changed
     }
 }
 
-; One read-modify-write of a key file under an exclusive open, as the plugins
-; do it (#108): several products share these files, and two of them saving at
+; The check between locking the keys and deleting the plain file: the locked
+; file is read again from disk and every key unlocked and compared. "" when
+; each came back exactly as it went in; otherwise why not.
+SK_ReadBackProblem(keys) {
+    read := SK_ReadLocked(SK_LockedFile())
+    if (read["why"] != "")
+        return "the locked key file could not be read back"
+    for kid, want in keys {
+        if (read["map"].Has(kid) && SK_Unlock(read["map"][kid], &back, &err) && back == want)
+            continue
+        return "the " SK_Name(kid) " key did not read back from the locked key file"
+    }
+    return ""
+}
+
+; The plain file as the import reads it. The import deletes the file
+; afterwards, so it has to know whether it understood all of it: true only
+; for one JSON object whose values are all text (or null). Empty or blank
+; counts as a valid file with no keys. keys is id -> key, trimmed, blanks
+; left out.
+;
+; False means "not a key file the import may delete", and keys is then
+; whatever can still be made out: the text values of an object that also
+; holds something else, or - for a file that is not JSON at all, cut short or
+; mistyped - what the forgiving reader finds. Locking those only adds.
+;
+; Several names mean one provider ("anthropic" and "claude", or the same name
+; in another case). A file that gives one provider two different keys that
+; way is named in clash and that provider is left out of keys: which key is
+; meant cannot be known, and the caller must then keep the file. The same key
+; twice is no clash.
+SK_ReadPlainForImport(text, &keys, &clash) {
+    keys := SK_NewMap(), clash := ""
+    if !SK_ParseObject(text, &pairs) {
+        for kid, value in SK_ParsePlain(text) {
+            if (Trim(value, " `t`r`n") != "")
+                keys[kid] := Trim(value, " `t`r`n")
+        }
+        return false
+    }
+
+    valid := true
+    spelt := SK_NewMap()            ; id -> how the file wrote it first
+    clashed := SK_NewMap()
+    for pair in pairs {
+        name := pair[1]
+        if (SubStr(name, 1, 1) = "_" || pair[2] = "null")
+            continue
+        if (pair[2] != "string") {
+            valid := false
+            continue
+        }
+        value := Trim(pair[3], " `t`r`n")
+        if (value = "")
+            continue                ; an empty box, not a key
+        kid := SK_Canonical(name)
+        if clashed.Has(kid)
+            continue
+        if (keys.Has(kid) && !(keys[kid] == value)) {
+            keys.Delete(kid)
+            clashed[kid] := true
+            clash .= (clash = "" ? "" : "; ") SK_Name(kid) ' (written as "' spelt[kid] '" and "' name '")'
+            continue
+        }
+        keys[kid] := value
+        if !spelt.Has(kid)
+            spelt[kid] := name
+    }
+    return valid
+}
+
+; Sidekick's own old copies: settings.ini [Keys], and the OpenAI key the old
+; OpenAI-only script kept in ChatGptAPI.ini. A key that neither shared file
+; has yet is locked; it never overwrites, since once a shared file holds a
+; key for a provider - readable here or not - that one is the newer. Then
+; each own copy whose provider now reads back from the locked file is taken
+; away: the [Keys] value blanked, ChatGptAPI.ini deleted. One that does not
+; read back stays, and is still read.
+;
+; ChatGptAPI.ini is deleted through the handle that read it, and only when
+; there is nothing else in it; otherwise just its key is blanked. A [Keys]
+; value is blanked only if it is still the value that was read.
+;
+; Returns Map("imported", n, "failed", bool, "notice", sentence or "").
+SK_ImportOwn() {
+    result := Map("imported", 0, "failed", false, "notice", "")
+    ini := SettingsFile()
+    legacyPath := A_ScriptDir "\ChatGptAPI.ini"
+    lockedPath := SK_LockedFile()
+    if (lockedPath = "")
+        return result
+
+    wasCritical := A_IsCritical
+    Critical
+    h := 0
+    try {
+        own := SK_OwnKeys(ini, &clash)
+
+        ; The legacy file: what IniRead gives is the key Sidekick has been
+        ; using. Held from here to its delete.
+        legacyKey := "", legacyWhole := false
+        if FileExist(legacyPath) {
+            legacyKey := Trim(AI_Ini(legacyPath, "ChatGptAPI", "API_Key", ""))
+            h := SK_OpenHeld(legacyPath, 0x80010000, &err)
+            if h
+                legacyWhole := SK_LegacyIsOnlyKey(SK_Decode(SK_HandleRead(h)), legacyKey)
+            else
+                legacyKey := ""         ; in use or no rights: the next start
+        }
+        ; [Keys] comes first, as it always did: the legacy key is a candidate
+        ; only when settings.ini has no OpenAI key of its own.
+        hasOpenAI := false
+        for item in own
+            hasOpenAI := hasOpenAI || (item.id = "openai")
+        if (legacyKey != "" && !hasOpenAI)
+            own.Push({name: "", id: "openai", value: legacyKey, raw: "", file: legacyPath})
+
+        if (own.Length = 0 && clash = "" && !h)
+            return result
+
+        ; Nothing is added past a locked file this account cannot read: it
+        ; may hold newer keys than these copies, and the user is told the key
+        ; cannot be read rather than handed an older one.
+        if (SK_ReadLocked(lockedPath)["why"] != "") {
+            result["failed"] := true
+            return result
+        }
+
+        st := {added: 0, refused: 0}
+        written := 0, setAside := ""
+        if (own.Length > 0) {
+            SK_TryLoadPlain(&plain)
+            written := SK_Update(lockedPath, AddMissing, &setAside)
+        }
+
+        ; What is safe now: read back from the locked file on disk.
+        back := SK_ReadLocked(lockedPath)
+        why := (written < 0) ? "the locked key file could not be written"
+             : (st.refused > 0) ? "Windows would not lock " SK_Count(st.refused) : ""
+        failedFile := ""
+        blanked := 0
+        legacyDone := Safe("openai")
+        for item in own {
+            if !Safe(item.id) {
+                if (item.HasProp("wanted") || written < 0) {
+                    if (why = "")
+                        why := "the " SK_Name(item.id) " key did not read back from the locked key file"
+                    if (failedFile = "")
+                        failedFile := item.file
+                }
+                continue
+            }
+            if (item.name = "")
+                continue
+            ; Still the value that was read? A settings.ini a sync tool has
+            ; just replaced is not blanked unread.
+            if (AI_Ini(ini, "Keys", item.name, "") == item.raw) {
+                try {
+                    IniWrite("", ini, "Keys", item.name)
+                    blanked++
+                } catch {
+                    SK_Log("settings.ini could not be changed: its copy of the " item.id " key is locked to this computer but still there.")
+                }
+            }
+        }
+        result["imported"] := st.added
+
+        ; ChatGptAPI.ini goes when its key is safe, or it had none.
+        legacyGone := false
+        if (h && (legacyDone || legacyKey = "")) {
+            if legacyWhole {
+                derr := SK_DeleteHeld(h)
+                if derr
+                    SK_Log("ChatGptAPI.ini could not be removed (" SK_WinMessage(derr) "); the next start tries again.")
+                else
+                    legacyGone := true
+            } else if (legacyKey != "") {
+                DllCall("CloseHandle", "Ptr", h), h := 0
+                if (Trim(AI_Ini(legacyPath, "ChatGptAPI", "API_Key", "")) == legacyKey) {
+                    try {
+                        IniWrite("", legacyPath, "ChatGptAPI", "API_Key")
+                        blanked++
+                    }
+                }
+            }
+        }
+
+        notice := ""
+        if (blanked > 0)
+            notice := SK_LockedNotice(blanked, ini, "removed " (blanked = 1 ? "it" : "them") " from that file")
+        if (legacyGone && legacyKey != "")
+            notice .= (notice = "" ? "" : " ") SK_LockedNotice(1, legacyPath, "removed the file")
+        if (clash != "")
+            notice .= (notice = "" ? "" : " ") "The file " ini " holds two different keys for " clash
+                    . ", so they have been left where they are and neither has been locked. Take out the one you do not use."
+        if (failedFile != "") {
+            notice .= (notice = "" ? "" : " ") "Your API keys in " failedFile " could not be locked to this computer ("
+                    . why "). They are still being used from that file, which has been left as it is."
+        }
+        if (notice != "" || setAside != "")
+            SK_Report(result, failedFile != "" || clash != "", SK_WithDamaged(notice, setAside))
+        return result
+    } catch Error as e {
+        SK_Log("Sidekick's own key copies not imported: " e.Message)
+        result["failed"] := true
+        return result
+    } finally {
+        if h
+            DllCall("CloseHandle", "Ptr", h)
+        Critical(wasCritical)
+    }
+
+    Safe(kid) {
+        return back["why"] = "" && back["map"].Has(kid)
+            && SK_Unlock(back["map"][kid], &got, &uerr) && Trim(got) != ""
+    }
+
+    AddMissing(entries) {
+        st.added := 0, st.refused := 0
+        for cand in own {
+            cand.DeleteProp("wanted")
+            if (entries.Has(cand.id) && Trim(entries[cand.id]) != "")
+                continue
+            if (plain.Has(cand.id) && Trim(plain[cand.id]) != "")
+                continue
+            cand.wanted := true
+            blob := SK_Lock(cand.value)
+            if (blob = "") {
+                st.refused++
+                continue
+            }
+            entries[cand.id] := blob
+            st.added++
+        }
+        return st.added > 0
+    }
+}
+
+; settings.ini's [Keys] section as a list of {name, id, value, raw, file},
+; one per provider, blanks left out. Two names for one provider with two
+; different keys are named in clash and left out, as in the plain file.
+SK_OwnKeys(ini, &clash) {
+    clash := ""
+    byId := SK_NewMap()
+    clashed := SK_NewMap()
+    try
+        section := IniRead(ini, "Keys")
+    catch
+        return []
+    Loop Parse section, "`n", "`r" {
+        eq := InStr(A_LoopField, "=")
+        name := eq ? Trim(SubStr(A_LoopField, 1, eq - 1)) : ""
+        if (name = "")
+            continue
+        raw := AI_Ini(ini, "Keys", name, "")
+        value := Trim(raw, " `t`r`n")
+        if (value = "")
+            continue
+        kid := SK_Id(name)
+        if clashed.Has(kid)
+            continue
+        if (byId.Has(kid) && !(byId[kid].value == value)) {
+            clash .= (clash = "" ? "" : "; ") SK_Name(kid) ' (written as "' byId[kid].name '" and "' name '")'
+            byId.Delete(kid)
+            clashed[kid] := true
+            continue
+        }
+        if !byId.Has(kid)
+            byId[kid] := {name: name, id: kid, value: value, raw: raw, file: ini}
+    }
+    out := []
+    for kid, item in byId
+        out.Push(item)
+    return out
+}
+
+; Whether ChatGptAPI.ini holds nothing but its [ChatGptAPI] section with the
+; one API_Key line that IniRead gave as key - comments and blank lines aside.
+; Only then is the whole file Sidekick's to delete.
+SK_LegacyIsOnlyKey(text, key) {
+    seen := false
+    Loop Parse text, "`n", "`r" {
+        line := Trim(A_LoopField)
+        if (line = "" || SubStr(line, 1, 1) = ";")
+            continue
+        if (line = "[ChatGptAPI]")
+            continue
+        if (!seen && RegExMatch(line, "i)^API_Key\s*=(.*)$", &m)) {
+            seen := true
+            value := Trim(m[1])
+            if (StrLen(value) >= 2 && (SubStr(value, 1, 1) = '"' || SubStr(value, 1, 1) = "'")
+                && SubStr(value, -1) = SubStr(value, 1, 1))
+                value := SubStr(value, 2, -1)
+            if (Trim(value) == key)
+                continue
+        }
+        return false
+    }
+    return true
+}
+
+; ---------------------------------------------------------------------------
+; The import's sentences, worded as Plugin Core words them.
+; ---------------------------------------------------------------------------
+
+; M4, for a file that was removed or a file the keys were taken out of.
+SK_LockedNotice(n, path, removed) {
+    return "Locked " SK_Count(n) " from " path " to this computer and " removed ". "
+         . "If that folder was ever shared or synced, replace " (n = 1 ? "that key" : "those keys")
+         . " at the provider – see Help."
+}
+
+; M5; the reason is Sidekick's own where Windows gave none.
+SK_ImportFailed(plainPath, why) {
+    return "Your API keys in " plainPath " could not be locked to this computer (" why
+         . "). They are still being used from that file, which has been left where it is."
+}
+
+; Added to an import's notice when a key from the file took the place of a
+; different one already saved on this computer; "" when none did. Provider
+; names only.
+SK_ReplacedNotice(names) {
+    if (names.Length = 0)
+        return ""
+    sorted := SK_NewMap()
+    for name in names
+        sorted[name] := true
+    list := "", i := 0
+    for name in sorted
+        list .= (++i = 1 ? "" : i = sorted.Count ? " and " : ", ") name
+    return (sorted.Count = 1)
+        ? " It replaced the " list " key saved on this computer with the one from the file."
+        : " It replaced the " list " keys saved on this computer with the ones from the file."
+}
+
+SK_WithDamaged(notice, setAside) {
+    return (setAside = "") ? notice : notice (notice = "" ? "" : " ") SK_DamagedNotice(setAside)
+}
+
+SK_Count(n) {
+    return n (n = 1 ? " API key" : " API keys")
+}
+
+SK_Report(result, failed, notice) {
+    result["failed"] := failed
+    result["notice"] := notice
+    SK_Log(notice)
+    return result
+}
+
+; Windows' own words for an error code, without the full stop.
+SK_WinMessage(err) {
+    buf := Buffer(1024, 0)
+    ; FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS.
+    n := DllCall("FormatMessageW", "UInt", 0x1200, "Ptr", 0, "UInt", err, "UInt", 0,
+                 "Ptr", buf, "UInt", 512, "Ptr", 0, "UInt")
+    text := n ? RTrim(StrGet(buf, n, "UTF-16"), " .`t`r`n") : ""
+    return (text != "") ? text : "Windows error " err
+}
+
+; ---------------------------------------------------------------------------
+; The files
+; ---------------------------------------------------------------------------
+
+; Opens a file that is already there through one handle that shares only
+; delete - so nobody else can read or write it until it closes - waiting out
+; another holder for up to a second. access is the Windows access mask.
+; Returns the handle, or 0 with err set to Windows' code (2 or 3: no such
+; file). A handle with the right to delete can delete the very file it read
+; (SK_DeleteHeld), whatever has its name by then.
+SK_OpenHeld(path, access, &err) {
+    err := 0
+    Loop 21 {
+        h := DllCall("CreateFileW", "Str", path, "UInt", access, "UInt", 4,
+                     "Ptr", 0, "UInt", 3, "UInt", 0, "Ptr", 0, "Ptr")     ; FILE_SHARE_DELETE, OPEN_EXISTING
+        if (h != -1) {
+            err := 0
+            return h
+        }
+        err := A_LastError
+        ; Access denied is what a file just deleted and not yet let go of
+        ; gives for a moment - and what a read-only file, or one the user has
+        ; no rights to, gives for good. Hence three tries, not twenty-one.
+        if (!SK_InUse(err) || A_Index = 21 || (err = 5 && A_Index >= 3))
+            return 0
+        Sleep(50)
+    }
+    return 0
+}
+
+; All the bytes of a file opened with SK_OpenHeld.
+SK_HandleRead(h) {
+    if !DllCall("GetFileSizeEx", "Ptr", h, "Int64*", &size := 0, "Int")
+        throw OSError()
+    buf := Buffer(size)
+    if (size > 0) {
+        if (!DllCall("SetFilePointerEx", "Ptr", h, "Int64", 0, "Ptr", 0, "UInt", 0, "Int")
+            || !DllCall("ReadFile", "Ptr", h, "Ptr", buf, "UInt", size, "UInt*", &got := 0, "Ptr", 0, "Int")
+            || got != size)
+            throw OSError()
+    }
+    return buf
+}
+
+; Deletes the file this handle has open - that file, whatever name it has by
+; now, and never another one that has since been given its name. A delete by
+; path cannot promise that: a sync tool or an editor can rename a new file
+; over the name between the read and the delete. The file goes when the
+; handle closes. Returns 0 or a Windows error; 0 also when the file had
+; already lost its name, since then there is nothing left to remove.
+SK_DeleteHeld(h) {
+    info := Buffer(24, 0)
+    NumPut("UChar", 1, info, 0)             ; FILE_DISPOSITION_INFO.DeleteFile
+    if DllCall("SetFileInformationByHandle", "Ptr", h, "Int", 4, "Ptr", info, "UInt", 1, "Int")
+        return 0
+    err := A_LastError
+    ; FILE_STANDARD_INFO: two 64-bit sizes, NumberOfLinks, DeletePending.
+    if (DllCall("GetFileInformationByHandleEx", "Ptr", h, "Int", 1, "Ptr", info, "UInt", 24, "Int")
+        && (NumGet(info, 16, "UInt") = 0 || NumGet(info, 20, "UChar") != 0))
+        return 0
+    return err
+}
+
+; One read-modify-write of the locked file under an exclusive open, as the
+; plugins do it (#108): several products share it, and two of them saving at
 ; the same moment must not lose a write. The file is opened sharing only
 ; delete - still exclusive against every reader and writer - and a second
 ; writer waits up to a second for it. mutate(entries) returns false to leave
@@ -443,16 +1175,16 @@ SK_SyncLocked() {
 ;
 ; The new file is written beside the old one and renamed over it while the
 ; old one is still held (SK_WriteFile), never truncated and rewritten in
-; place, so the file is the old keys or the new ones, never neither.
+; place, so the file is the old keys or the new ones, never neither. It is in
+; the user's profile and holds no readable key, so the temporary file beside
+; it is no leak.
 ;
-; The plain file is read as Sidekick always has (Jxon); one it cannot read is
-; never overwritten, since that would drop every key in it. The locked file is
-; read strictly (SK_ParseLocked). One that is not valid JSON is not
-; overwritten either until its exact bytes are copied to
+; Read strictly (SK_ParseLocked). A file that is not valid JSON is not
+; overwritten until its exact bytes are copied to
 ; api-keys.locked.damaged-<yyyyMMdd-HHmmss>.json beside it (setAside), and
 ; nothing is written unless that copy is. It holds only locked values, so
 ; keeping it costs nothing.
-SK_Update(path, locked, mutate, &setAside) {
+SK_Update(path, mutate, &setAside) {
     setAside := ""
     if (path = "")
         return -1
@@ -470,18 +1202,8 @@ SK_Update(path, locked, mutate, &setAside) {
     }
     try {
         raw := SK_ReadAll(f)
-        text := SK_Decode(raw)
         damaged := false
-        if !locked {
-            try entries := (StrLen(Trim(text, " `t`r`n")) = 0) ? Map() : Jxon_Load(&text)
-            catch {
-                entries := ""
-            }
-            if !(entries is Map) {
-                SK_Log(name " is not valid JSON; not written, so that no key in it is lost.")
-                return -1
-            }
-        } else if !SK_ParseLocked(text, &entries) {
+        if !SK_ParseLocked(SK_Decode(raw), &entries) {
             damaged := true
             entries := SK_NewMap()
         }
@@ -503,7 +1225,7 @@ SK_Update(path, locked, mutate, &setAside) {
             SK_Log(SK_DamagedNotice(setAside))
         }
 
-        text := locked ? SK_RenderLocked(entries) : Jxon_Dump(entries, 2)
+        text := SK_RenderLocked(entries)
         bytes := Buffer(StrPut(text, "UTF-8"))
         size := StrPut(text, bytes, "UTF-8") - 1
 
@@ -614,7 +1336,9 @@ SK_InUse(err) {
 
 ; Opens path with FileOpen's flags, waiting out a writer that holds it - up
 ; to a second, 50 ms at a time. Returns the File, or "" with why set to
-; "missing" or "unavailable".
+; "missing" or "unavailable". Access denied gets three tries, not twenty-one:
+; it passes in a moment for a file just deleted, and never for one the user
+; has no rights to.
 SK_Open(path, flags, &why) {
     why := ""
     Loop 21 {
@@ -625,7 +1349,7 @@ SK_Open(path, flags, &why) {
                 why := "missing"
                 return ""
             }
-            if (!SK_InUse(e.Number) || A_Index = 21)
+            if (!SK_InUse(e.Number) || A_Index = 21 || (e.Number = 5 && A_Index >= 3))
                 break
             Sleep(50)
         }
@@ -702,23 +1426,46 @@ SK_NewMap() {
 ; one will not open in another.
 ; ---------------------------------------------------------------------------
 
-; Reads the locked file strictly - unlike the plain file, which serves hand
-; edits. Other products write this file too, so a truncated or garbled one
-; must be recognised as damaged, never read as fewer keys: true only for
-; exactly one JSON object and nothing after it. Its string entries go into
-; entries (ids case-insensitive, kept as spelt, so they survive a rewrite);
-; ids starting with "_" and values that are not strings are left out. Empty
-; or blank counts as no entries.
+; Reads the locked file strictly - unlike the plain file's forgiving reader,
+; which serves hand edits. Other products write this file too, so a truncated
+; or garbled one must be recognised as damaged, never read as fewer keys.
+; Its string entries go into entries (ids case-insensitive, kept as spelt, so
+; they survive a rewrite - except the second names for a provider, which
+; become the first, as Plugin Core reads them); ids starting with "_" and
+; values that are not strings are left out. Empty or blank counts as no
+; entries.
 SK_ParseLocked(text, &entries) {
+    static alias := Map("anthropic", "claude", "xai", "grok", "x.ai", "grok", "custom", "custom_openai")
+    entries := SK_NewMap()
+    if !SK_ParseObject(text, &pairs)
+        return false
+    for pair in pairs {
+        if (pair[2] != "string" || SubStr(pair[1], 1, 1) = "_")
+            continue
+        k := StrLower(Trim(pair[1], " `t`r`n"))
+        entries[alias.Has(k) ? alias[k] : pair[1]] := pair[3]
+    }
+    return true
+}
+
+; Strict JSON: true only for exactly one JSON object and nothing after it
+; (or an empty or blank text, which is no entries). pairs is then the
+; object's own entries in the file's order, each [name, kind, value] with
+; kind "string", "null" or "other" (a number, true, false, an object, an
+; array) and value set for a string. A name given twice keeps its first
+; place and its last value, as the plugins' reader has it.
+SK_ParseObject(text, &pairs) {
     static ws  := "A)[ \t\r\n]*"
     static str := 'A)"((?:[^"\\\x00-\x1F]++|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*+)"'
     static num := "A)-?(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?(?:[eE][+-]?[0-9]++)?"
     static lit := "A)(?:true|false|null)"
 
-    entries := SK_NewMap()
+    pairs := []
     if (StrLen(Trim(text, " `t`r`n")) = 0)
         return true
     try {
+        at := Map()                 ; name, exactly as spelt -> its place in pairs
+        at.CaseSense := true
         stack := []                 ; "{" or "[" for each open container
         expect := "value"           ; value, value], key, key}, colon, next, end
         id := ""
@@ -760,14 +1507,18 @@ SK_ParseLocked(text, &entries) {
             } else if (ch = "{" || ch = "[") {
                 if (!stack.Length && ch != "{")
                     return false    ; the file is one object
+                if (stack.Length = 1)
+                    Put("other", "")
                 stack.Push(ch), pos++, expect := (ch = "{") ? "key}" : "value]"
             } else if !stack.Length {
                 return false
             } else if RegExMatch(text, str, &m, pos) {
-                if (stack.Length = 1 && SubStr(id, 1, 1) != "_")
-                    entries[id] := SK_Unescape(m[1])
+                if (stack.Length = 1)
+                    Put("string", SK_Unescape(m[1]))
                 pos += m.Len, expect := "next"
             } else if (RegExMatch(text, num, &m, pos) || RegExMatch(text, lit, &m, pos)) {
+                if (stack.Length = 1)
+                    Put(m[0] == "null" ? "null" : "other", "")
                 pos += m.Len, expect := "next"
             } else {
                 return false
@@ -775,6 +1526,13 @@ SK_ParseLocked(text, &entries) {
         }
     } catch {
         return false
+    }
+
+    Put(kind, value) {
+        if at.Has(id)
+            pairs[at[id]] := [id, kind, value]
+        else
+            pairs.Push([id, kind, value]), at[id] := pairs.Length
     }
 }
 
@@ -812,23 +1570,28 @@ SK_Unescape(s) {
 ; the ids in core's order (ordinal, ignoring case), CRLF line ends; written as
 ; UTF-8 with no byte-order mark (SK_Update).
 SK_RenderLocked(entries) {
+    out := "{`r`n  `"_comment`": `"Supervertaler API keys, locked by Windows to this Windows account. "
+         . "They cannot be read on another computer or by another account. Change them in any product's settings.`""
+    for id in SK_SortedIds(entries)
+        out .= ",`r`n  " SK_JsonString(id) ": " SK_JsonString(entries[id])
+    return out "`r`n}`r`n"
+}
+
+; A Map's ids in core's order: ordinal, ignoring case.
+SK_SortedIds(entries) {
     ; Sorted by Sort's case-sensitive (ordinal) order on the upper-cased ids,
     ; each line carrying its id's place in a list rather than the id itself,
     ; so no character in an id can upset the sort's separators.
-    ids := [], lines := ""
+    ids := [], lines := "", out := []
     for id in entries {
         ids.Push(id)
         lines .= RegExReplace(StrUpper(id), "[\x01\x02]", " ") Chr(1) ids.Length Chr(2)
     }
-    out := "{`r`n  `"_comment`": `"Supervertaler API keys, locked by Windows to this Windows account. "
-         . "They cannot be read on another computer or by another account. Change them in any product's settings.`""
     if (ids.Length > 0) {
-        for line in StrSplit(Sort(RTrim(lines, Chr(2)), "C D" Chr(2)), Chr(2)) {
-            id := ids[Integer(SubStr(line, InStr(line, Chr(1), true, -1) + 1))]
-            out .= ",`r`n  " SK_JsonString(id) ": " SK_JsonString(entries[id])
-        }
+        for line in StrSplit(Sort(RTrim(lines, Chr(2)), "C D" Chr(2)), Chr(2))
+            out.Push(ids[Integer(SubStr(line, InStr(line, Chr(1), true, -1) + 1))])
     }
-    return out "`r`n}`r`n"
+    return out
 }
 
 ; A JSON string as core's serializer writes one: the short escapes for

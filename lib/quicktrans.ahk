@@ -12,7 +12,8 @@
 ; results sets QT_OnUpdate and gets called each time a result lands.
 ;
 ; MyMemory needs no API key, so this does something useful before anything is
-; configured. Everything else reads its key from settings.ini.
+; configured. Everything else reads its key from the locked key file the
+; Supervertaler products share (lib\sharedkeys.ahk).
 ; ===========================================================================
 
 global QT_Jobs     := []      ; one entry per engine currently in flight
@@ -63,9 +64,9 @@ QT_LangName(code) {
 ; ---------------------------------------------------------------------------
 ; Engines.
 ;
-; "group" only decides which heading a row sits under. "key" names the entry
-; in settings.ini [Keys]; an engine whose key is missing is skipped, except
-; MyMemory which needs none.
+; "group" only decides which heading a row sits under. "key" names the
+; provider whose key is looked up (SK_Key); an engine whose key is missing is
+; skipped, except MyMemory which needs none.
 ; ---------------------------------------------------------------------------
 QT_Engines() {
     static engines := [

@@ -86,7 +86,7 @@ T_Shows() {
     T_Eq(T_Items(PR_AIUse), "Claude (Anthropic)|OpenAI|Gemini|Mistral|DeepSeek|OpenRouter", "shows: the six providers that answer with a key")
     T_Eq(T_Items(PR_AIModel), T_Items(PR_Rows["anthropic"]["model"]), "shows: the same model list as the Claude row")
     T_Eq(PR_Status.Value, "Each model list starts with the few worth recommending. Models, or Show all models, adds "
-        . "everything your key can use.", "shows: nothing to say when all is well")
+        . "everything your key can use. Keys are saved on this computer only, locked to your Windows sign-in.", "shows: nothing to say when all is well")
     PR_Close()
 
     IniWrite("", SettingsFile(), "AI", "Model")
@@ -246,7 +246,7 @@ T_NoKey() {
     PR_Save()
     T_Check(IniRead(SettingsFile(), "AI", "Provider") = "gemini" && IniRead(SettingsFile(), "AI", "Model") = "gemini-3.8-flash",
         "no key: with the key pasted, saved")
-    T_Check(T_PlainHas("gemini", KG) && T_LockedUnlocks("gemini", KG), "no key: the key saved in both key files, as any key")
+    T_Check(!T_PlainHas("gemini", KG) && T_LockedUnlocks("gemini", KG), "no key: the key saved in the locked key file only, as any key")
     PR_Close()
 
     ; The provider in effect has no key: said when the window opens.
@@ -420,7 +420,7 @@ T_SendPhase() {
     ; Past the window, by hand: a provider with no key, then one whose key
     ; can't be read. Neither sends anything - the next request is #7.
     IniWrite("gemini", SettingsFile(), "AI", "Provider")
-    T_Eq(T_Send(ask), "No API key for Gemini.`n`nAdd one to settings.ini:`n`n[Keys]`ngemini=your-key-here",
+    T_Eq(T_Send(ask), SK_NoKey("gemini"),
         "send: no key, no request - AI_Start says so")
     T_WriteLocked(Map("gemini", T_LockWithEntropy(KG)))
     T_Eq(T_Send(ask), T_M2("Gemini"), "send: a key that can't be read, no request - M2")

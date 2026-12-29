@@ -1,18 +1,26 @@
 <#
-  Offline tests for step 1 of "API keys locked to the computer" in Sidekick
+  Offline tests for step 2 of "API keys locked to the computer" in Sidekick
   (lib\sharedkeys.ahk; Plugin Core, docs/design/api-key-protection.md).
 
-      powershell -NoProfile -File tools\api-key-lock-test.ps1 [-CoreDll <path>] [-Keep]
+      powershell -NoProfile -File tools\api-key-lock-test.ps1 [-CoreDll <path>] [-Lib <folder>] [-Keep]
 
   Runs tools\api-key-lock-test.ahk phase by phase in 64-bit and 32-bit
   AutoHotkey, with APPDATA pointed at a scratch folder, so that the data root
-  (config.json) and the locked key file are both the scratch folder's. Nothing
-  here starts Sidekick or registers a hotkey.
+  (config.json), the locked key file, settings.ini and ChatGptAPI.ini are all
+  the scratch folder's. Nothing here starts Sidekick, registers a hotkey or
+  shows a window.
 
-  -CoreDll is a build of Plugin Core (dotnet build build\Supervertaler.Core.Build.csproj),
-  for the checks against core itself: each reads what the other locked, the
-  same sentences, the same file byte for byte, two writers at once. Without
-  it those checks are skipped, and said to be.
+  -CoreDll is a build of Plugin Core at step 2 - Supervertaler.Core.dll, or
+  the test program Supervertaler.Core.Tests.exe, which has core compiled in.
+  It is copied to the scratch folder and loaded from there, so the original
+  is neither locked nor changed. With it, Sidekick is checked against core
+  itself: each reads what the other locked, the same sentences, the same
+  files byte for byte, the same import of the same plain file, and both
+  importing and saving at the same moment. Without it those checks are
+  skipped, and said to be.
+
+  -Lib runs the tests against another copy of Sidekick's lib folder: for
+  checking that a deliberately broken copy makes a test fail.
 
   The user's own key files - the plain one in the real data folder, the locked
   one in the real %APPDATA%, and anything named api-keys* beside them - are
@@ -24,6 +32,7 @@
 #>
 param(
     [string]$CoreDll = '',
+    [string]$Lib = '',
     [string]$Ahk64 = 'C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe',
     [string]$Ahk32 = 'C:\Program Files\AutoHotkey\v2\AutoHotkey32.exe',
     [switch]$Keep
@@ -31,6 +40,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+if (-not $Lib) { $Lib = Join-Path $repo 'lib' }
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $script:passed = 0
 $script:failed = 0
@@ -81,14 +91,15 @@ $run = Join-Path $root 'run'
 foreach ($d in @((Join-Path $appData 'Supervertaler'), (Join-Path $dataRoot 'settings'), $run)) {
     New-Item -ItemType Directory -Force -Path $d | Out-Null
 }
-[IO.File]::WriteAllText((Join-Path $appData 'Supervertaler\config.json'),
-    (@{ user_data_path = $dataRoot } | ConvertTo-Json), $utf8)
+$configPath = Join-Path $appData 'Supervertaler\config.json'
+[IO.File]::WriteAllText($configPath, (@{ user_data_path = $dataRoot } | ConvertTo-Json), $utf8)
 $plainPath = Join-Path $dataRoot 'settings\api-keys.json'
 $lockedPath = Join-Path $appData 'Supervertaler\api-keys.locked.json'
 if ($plainPath.StartsWith($realAppData) -or $lockedPath -eq (Join-Path $realAppData 'Supervertaler\api-keys.locked.json')) {
     Say 'ABORT  the scratch paths are not scratch'; exit 2
 }
 Write-Host "INFO  scratch folder: $root"
+Write-Host "INFO  Sidekick's lib: $Lib"
 
 # A small script that includes Sidekick's lib files and the tests, and nothing
 # that registers a hotkey. Warnings go to stdout, never a dialog; an error
@@ -96,11 +107,11 @@ Write-Host "INFO  scratch folder: $root"
 $libs = 'jxon', 'sharedkeys', 'data', 'menu_builder', 'ai', 'markdown', 'quicktrans', 'providers'
 $wrapper = Join-Path $run 'test.ahk'
 $lines = @('#Requires AutoHotkey v2.0', '#NoTrayIcon', '#SingleInstance Off', '#Warn All, StdOut', 'OnError(T_OnError)')
-$lines += $libs | ForEach-Object { '#Include "' + (Join-Path $repo "lib\$_.ahk") + '"' }
+$lines += $libs | ForEach-Object { '#Include "' + (Join-Path $Lib "$_.ahk") + '"' }
 $lines += '#Include "' + (Join-Path $repo 'tools\api-key-lock-test.ahk') + '"'
 $lines += @(
     'T_OnError(e, mode) {',
-    '    FileAppend("FAIL  error: " e.Message " (" e.What ", line " e.Line ")`n", A_ScriptDir "\results-" (A_Args.Length >= 2 ? A_Args[2] : "") "-" (A_PtrSize * 8) ".txt", "UTF-8")',
+    '    FileAppend("FAIL  error: " e.Message " (" e.What ", line " e.Line ")`n", A_ScriptDir "\results-" (A_Args.Length >= 2 ? A_Args[2] : "") (A_Args.Length >= 3 ? A_Args[3] : "") "-" (A_PtrSize * 8) ".txt", "UTF-8")',
     '    ExitApp(3)',
     '}')
 [IO.File]::WriteAllText($wrapper, ($lines -join "`r`n"), $utf8)
@@ -110,20 +121,21 @@ foreach ($exe in @($Ahk64, $Ahk32)) {
     if (Test-Path -LiteralPath $exe) { $exes += $exe } else { Write-Host "SKIP  no AutoHotkey at $exe" }
 }
 
-function Start-Phase([string]$exe, [string]$phase) {
+function Start-Phase([string]$exe, [string]$phase, [string]$tag = '') {
     $bits = $(if ($exe -match '32\.exe$') { 32 } else { 64 })
-    Remove-Item -LiteralPath (Join-Path $run "results-$phase-$bits.txt") -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $run "results-$phase$tag-$bits.txt") -ErrorAction SilentlyContinue
     $saved = $env:APPDATA
     $env:APPDATA = $appData             # for the child only; restored at once
     try {
-        $p = Start-Process -FilePath $exe -PassThru -NoNewWindow `
-            -ArgumentList '/ErrorStdOut', "`"$wrapper`"", "`"$root`"", $phase `
-            -RedirectStandardOutput (Join-Path $run "stdout-$phase-$bits.txt") `
-            -RedirectStandardError (Join-Path $run "stderr-$phase-$bits.txt")
+        $phaseArgs = @('/ErrorStdOut', "`"$wrapper`"", "`"$root`"", $phase)
+        if ($tag) { $phaseArgs += $tag }
+        $p = Start-Process -FilePath $exe -PassThru -NoNewWindow -ArgumentList $phaseArgs `
+            -RedirectStandardOutput (Join-Path $run "stdout-$phase$tag-$bits.txt") `
+            -RedirectStandardError (Join-Path $run "stderr-$phase$tag-$bits.txt")
     } finally {
         $env:APPDATA = $saved
     }
-    $p | Add-Member -NotePropertyName Phase -NotePropertyValue $phase
+    $p | Add-Member -NotePropertyName Phase -NotePropertyValue "$phase$tag"
     $p | Add-Member -NotePropertyName Bits -NotePropertyValue $bits
     $p
 }
@@ -147,16 +159,19 @@ function Wait-Phase($p, [int]$timeoutSec = 300, [switch]$Killed) {
     # shares a global's name (Sidekick's code had those before).
     $out = Join-Path $run "stdout-$($p.Phase)-$($p.Bits).txt"
     if (Test-Path -LiteralPath $out) {
-        $warn = (Get-Content -LiteralPath $out -Raw) -split '(?=\r?\n[A-Z]:\\)' |
-            Where-Object { $_ -match '(sharedkeys|providers|quicktrans|\\ai)\.ahk \(\d+\) : ==> Warning' -and $_ -notmatch 'same name as a global' }
-        if ($warn) { Say "FAIL  $($p.Phase) ($($p.Bits)-bit): AutoHotkey warnings in the changed files:"; $warn | ForEach-Object { Write-Host $_.Trim() } }
+        $text = Get-Content -LiteralPath $out -Raw
+        if ($text) {
+            $warn = $text -split '(?=\r?\n[A-Z]:\\)' |
+                Where-Object { $_ -match '(sharedkeys|providers|quicktrans|\\ai)\.ahk \(\d+\) : ==> Warning' -and $_ -notmatch 'same name as a global' }
+            if ($warn) { Say "FAIL  $($p.Phase) ($($p.Bits)-bit): AutoHotkey warnings in the changed files:"; $warn | ForEach-Object { Write-Host $_.Trim() } }
+        }
     }
     Assert-RealUntouched "$($p.Phase) ($($p.Bits)-bit)"
 }
 
 function Invoke-Phase([string]$exe, [string]$phase) { Wait-Phase (Start-Phase $exe $phase) }
 
-function Wait-File([string]$path, [int]$ms = 10000) {
+function Wait-File([string]$path, [int]$ms = 15000) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while (-not (Test-Path -LiteralPath $path) -and $clock.ElapsedMilliseconds -lt $ms) { Start-Sleep -Milliseconds 5 }
     Test-Path -LiteralPath $path
@@ -166,21 +181,67 @@ function Wait-File([string]$path, [int]$ms = 10000) {
 # the check at the end that no key text is in any of them.
 $script:cleared = 0
 function Clear-KeyFiles {
-    Get-ChildItem -LiteralPath (Split-Path $plainPath) -Filter 'api-keys*' | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Split-Path $plainPath) -Force | ForEach-Object {
+        $_.IsReadOnly = $false
+        Remove-Item -LiteralPath $_.FullName -Force
+    }
     New-Item -ItemType Directory -Force -Path (Join-Path $root 'scan') | Out-Null
     Get-ChildItem -LiteralPath (Split-Path $lockedPath) -Filter 'api-keys*' | ForEach-Object {
         $script:cleared++
         Move-Item -LiteralPath $_.FullName -Destination (Join-Path $root "scan\runner-$($script:cleared)-$($_.Name)")
     }
+    Remove-Item -LiteralPath (Join-Path $run 'settings.ini'), (Join-Path $run 'ChatGptAPI.ini') -ErrorAction SilentlyContinue
+    [IO.File]::WriteAllText((Join-Path $run 'settings.ini'), "[Sidekick]`r`nDebug=1`r`n", [Text.Encoding]::Unicode)
 }
 
-# --- Plugin Core, redirected the same way before anything touches it --------
 Add-Type -AssemblyName System.Security
 Add-Type -AssemblyName System.Web.Extensions
 $json = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+
+# The locked file as id -> key, unlocked; $null when it is not there or not
+# whole. Never printed.
+function Read-Locked {
+    if (-not (Test-Path -LiteralPath $lockedPath)) { return $null }
+    try {
+        $m = $json.DeserializeObject([IO.File]::ReadAllText($lockedPath, $utf8))
+        $out = @{}
+        foreach ($id in @($m.Keys)) {
+            if ($id.StartsWith('_')) { continue }
+            $out[$id] = $utf8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($m[$id]), $null, 'CurrentUser'))
+        }
+        $out
+    } catch { $null }
+}
+
+# Both maps the same: the same ids (case ignored) with the same keys.
+function Same-Keys($a, $b) {
+    if ($null -eq $a -and $null -eq $b) { return $true }
+    if ($null -eq $a -or $null -eq $b -or $a.Count -ne $b.Count) { return $false }
+    foreach ($id in $a.Keys) {
+        $other = $b.Keys | Where-Object { $_ -ieq $id } | Select-Object -First 1
+        if (-not $other -or $a[$id] -cne $b[$other]) { return $false }
+    }
+    $true
+}
+
+function Lock-Key([string]$key) {
+    [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($utf8.GetBytes($key), $null, 'CurrentUser'))
+}
+
+# Writes a locked file holding these keys (id -> key), as any product would.
+function Write-Locked($keys) {
+    $m = [ordered]@{}
+    foreach ($id in $keys.Keys) { $m[$id] = Lock-Key $keys[$id] }
+    [IO.File]::WriteAllText($lockedPath, ($m | ConvertTo-Json), $utf8)
+}
+
+# --- Plugin Core, redirected the same way before anything touches it --------
 $store = $null
 if ($CoreDll) {
-    $asm = [Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $CoreDll).Path)
+    $coreCopy = Join-Path $root ('core\' + (Split-Path -Leaf $CoreDll))
+    New-Item -ItemType Directory -Force -Path (Split-Path $coreCopy) | Out-Null
+    Copy-Item -LiteralPath (Resolve-Path -LiteralPath $CoreDll).Path -Destination $coreCopy
+    $asm = [Reflection.Assembly]::LoadFrom($coreCopy)
     $store = $asm.GetType('Supervertaler.Core.ApiKeyStore', $true)
     $dpapi = $asm.GetType('Supervertaler.Core.DpapiSecret', $true)
     $paths = $asm.GetType('Supervertaler.Core.SupervertalerPaths', $true)
@@ -189,51 +250,31 @@ if ($CoreDll) {
     if ($store::FilePath -ne $plainPath -or $store::LockedFilePath -ne $lockedPath) {
         Say "ABORT  Plugin Core's key files are not redirected: $($store::FilePath) / $($store::LockedFilePath)"; exit 2
     }
+    if (-not $store.GetMethod('ImportPlainFile')) { Say 'ABORT  -CoreDll is not a step-2 build of Plugin Core (no ImportPlainFile)'; exit 2 }
     $coreLog = Join-Path $root 'core.log'
     $store::Log = [Action[string]] { param($m) [IO.File]::AppendAllText($coreLog, $m + "`r`n", $utf8) }
-    Write-Host "INFO  Plugin Core: $CoreDll, redirected to the scratch folder"
+    Write-Host "INFO  Plugin Core: a copy of $CoreDll, redirected to the scratch folder"
 } else {
     Write-Host 'SKIP  no -CoreDll: the checks against Plugin Core are not run'
 }
 
 $K1 = 'sk-ant-test-K1-PROJ-001'
+$K2 = 'sk-ant-test-K2-PROJ-001'
+$O1 = 'sk-test-O1-PROJ-001'
+$O2 = 'sk-test-O2-PROJ-001'
 $UNI = 'sk-test-Acm' + [char]0xE9 + '-' + [char]0xDC + 'ber-PROJ-001'
 $DL = 'deepl-test-Acme-PROJ-001:fx'
 $GT = 'gt-test-Acme-PROJ-001'
 $GEM = 'AIza-test-Acme-PROJ-001'
 $MI = 'mistral-test-Acme-PROJ-001'
 $KeyAcme = 'sk-test-AcmeServer-PROJ-001'
+$KeyCu = 'sk-test-CustomEndpoint-PROJ-001'
 $DS = 'deepseek-test-PROJ-001'
 $place = 'Settings ' + [char]0x2192 + ' AI providers'
 
 function Lock-WithEntropy([string]$key) {
     [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect(
         $utf8.GetBytes($key), $utf8.GetBytes('PROJ-001'), 'CurrentUser'))
-}
-
-# What a key file holds after a kill: 'missing', 'empty (0 bytes)', 'whole
-# (save #n)' - n is the save it holds, so the two files show where the kill
-# fell - or 'other (<size> bytes, why)'. Read once, as bytes.
-function Get-KeyFileState([string]$path, [bool]$locked) {
-    if (-not (Test-Path -LiteralPath $path)) { return 'missing' }
-    try { $bytes = [IO.File]::ReadAllBytes($path) }
-    catch {
-        $why = Get-Why $_.Exception
-        try { $size = (Get-Item -LiteralPath $path -Force).Length } catch { $size = '?' }
-        return "other ($size bytes, could not be read: $why)"
-    }
-    if ($bytes.Length -eq 0) { return 'empty (0 bytes)' }
-    $other = "other ($($bytes.Length) bytes"
-    if (@($bytes -ne 0).Count -eq 0) { return "$other, all zero bytes)" }
-    try {
-        $bom = $(if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 })
-        $m = $json.DeserializeObject($utf8.GetString($bytes, $bom, $bytes.Length - $bom))
-        if (-not ($m -is [Collections.Generic.Dictionary[string,object]]) -or -not $m.ContainsKey('claude')) { return "$other, valid JSON but no claude entry)" }
-        $key = $m['claude']
-        if ($locked) { $key = $utf8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($key), $null, 'CurrentUser')) }
-    } catch { return "$other, $(Get-Why $_.Exception))" }
-    if ($key -cmatch '^sk-ant-test-Kill-(\d+)-PROJ-001$') { return "whole (save #$($Matches[1]))" }
-    "$other, its claude entry is not one the kill loop saves)"
 }
 
 # An exception as its type, code and message. A parser may quote the text it
@@ -246,10 +287,38 @@ function Get-Why($e) {
     '{0} (0x{1:X8}): {2}' -f $e.GetType().FullName, $e.HResult, $msg
 }
 
-# Temporary files a killed save left behind: the kill fell between writing one
-# and renaming it into place.
-function Get-HalfWritten {
-    @(Get-ChildItem -LiteralPath (Split-Path $plainPath), (Split-Path $lockedPath) -Filter 'api-keys*.tmp').Count
+# What the files hold after a kill. The locked file: 'missing', or 'whole' -
+# valid, every entry unlocking to a key the kill loop writes. The plain file:
+# 'missing' or 'whole' - a valid key file. Anything else is described.
+function Get-KillState([string]$path, [bool]$locked) {
+    if (-not (Test-Path -LiteralPath $path)) { return 'missing' }
+    try { $bytes = [IO.File]::ReadAllBytes($path) }
+    catch { return "other (could not be read: $(Get-Why $_.Exception))" }
+    $other = "other ($($bytes.Length) bytes"
+    if ($bytes.Length -gt 0 -and @($bytes -ne 0).Count -eq 0) { return "$other, all zero bytes)" }
+    try {
+        $text = $utf8.GetString($bytes)
+        if ($text.Trim().Length -eq 0) { return $(if ($locked) { "$other, blank)" } else { 'whole' }) }
+        $m = $json.DeserializeObject($text)
+        if (-not ($m -is [Collections.Generic.Dictionary[string,object]])) { return "$other, not a JSON object)" }
+        foreach ($id in @($m.Keys)) {
+            if ($id.StartsWith('_')) { continue }
+            $key = $m[$id]
+            if ($locked) { $key = $utf8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($key), $null, 'CurrentUser')) }
+            if ($key -cnotmatch '^sk-(ant-)?test-Kill[OS]?-\d+-PROJ-001$') { return "$other, its $id entry is not one the kill loop writes)" }
+        }
+    } catch { return "$other, $(Get-Why $_.Exception))" }
+    'whole'
+}
+
+# Whether a file holds a usable Anthropic key after a kill.
+function Test-HasClaude([string]$path, [bool]$locked) {
+    try {
+        $m = $json.DeserializeObject([IO.File]::ReadAllText($path, $utf8))
+        $key = $m['claude']
+        if ($locked) { $key = $utf8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($key), $null, 'CurrentUser')) }
+        $key -cmatch '^sk-ant-test-Kill-\d+-PROJ-001$'
+    } catch { $false }
 }
 
 foreach ($exe in $exes) {
@@ -260,19 +329,19 @@ foreach ($exe in $exes) {
     Invoke-Phase $exe 'unit'
 
     if ($store) {
-        # Each reads what the other locked, with the plain file gone.
+        # Each reads what the other locked.
         Invoke-Phase $exe 'cross-lock'
         Check ($store::Get('claude') -ceq $K1) "[$bits] core: reads the Anthropic key Sidekick locked"
         Check ($store::Get('openai') -ceq $UNI) "[$bits] core: and the one that is not plain ASCII"
         Check (($store::Get('deepl') -ceq $DL) -and ($store::Get('google') -ceq $GT)) "[$bits] core: and the DeepL and Google keys"
+        Check ($store::Get('custom_openai') -ceq $KeyCu) "[$bits] core: and the custom endpoint's key, under custom_openai"
         $acmeId = $store::PrivateId('trados', 'custom_openai', "Acme & <PROJ-001>'s server")
         Check ($store::Set('gemini', $GEM) -and $store::Set($acmeId, $KeyAcme)) "[$bits] core: locks a Gemini key and a Trados profile key"
-        Remove-Item -LiteralPath $plainPath
         Invoke-Phase $exe 'cross-read'
         Check ($store::Get('mistral') -ceq $MI) "[$bits] core: reads the key Sidekick saved after core's"
         Check ($store::Get($acmeId) -ceq $KeyAcme) "[$bits] core: its own profile key survived Sidekick's rewrite"
 
-        # The same file, byte for byte: core writes it, Sidekick re-renders it.
+        # The same locked file, byte for byte: core writes it, Sidekick re-renders it.
         Check ($store::Set('deepseek', $DS)) "[$bits] core: rewrites the locked file"
         $coreBytes = [IO.File]::ReadAllBytes($lockedPath)
         Invoke-Phase $exe 'render'
@@ -293,7 +362,7 @@ foreach ($exe in $exes) {
         foreach ($id in $ids) { $entries[$id] = Lock-WithEntropy "sk-test-$id-PROJ-001" }
         Clear-KeyFiles
         [IO.File]::WriteAllText($lockedPath, ($entries | ConvertTo-Json), $utf8)
-        $same = $states.Count -eq 24
+        $same = $states.Count -eq 30
         foreach ($id in $ids) {
             $same = $same -and $states["refused|$id|M1"] -ceq $store::UnreadableKeyNote($id) -and $states["refused|$id|M2"] -ceq $store::MissingKeyMessage($id, $place)
         }
@@ -301,33 +370,103 @@ foreach ($exe in $exes) {
         foreach ($id in $ids) {
             $same = $same -and $states["damaged|$id|M1"] -ceq $store::UnreadableKeyNote($id) -and $states["damaged|$id|M2"] -ceq $store::MissingKeyMessage($id, $place)
         }
-        Check $same "[$bits] messages: M1 and M2, for a key locked elsewhere and for a damaged file, word for word as core says them (6 providers)"
         Clear-KeyFiles
+        foreach ($id in $ids) { $same = $same -and $states["none|$id|M2"] -ceq $store::MissingKeyMessage($id, $place) }
+        Check $same "[$bits] messages: M1 and M2 for a key locked elsewhere and for a damaged file, and the sentence for no key at all, word for word as core says them (6 providers)"
 
-        # Two writers at once: Sidekick and core, 40 saves each.
-        Remove-Item -LiteralPath (Join-Path $root 'race.ready'), (Join-Path $root 'race.go') -ErrorAction SilentlyContinue
-        $p = Start-Phase $exe 'race'
-        if (Wait-File (Join-Path $root 'race.ready')) {
-            [IO.File]::WriteAllText((Join-Path $root 'race.go'), 'go')
-            $coreOk = 0
-            1..40 | ForEach-Object { if ($store::Set("race-core-$_", "core-race-$_-PROJ-001")) { $coreOk++ } }
-        }
-        Wait-Phase $p
-        $plain = $store::Load()
-        $locked = $json.DeserializeObject([IO.File]::ReadAllText($lockedPath, $utf8))
-        $lost = 0
-        foreach ($i in 1..40) {
-            foreach ($pair in @(@("race-sk-$i", "sk-race-$i-PROJ-001"), @("race-core-$i", "core-race-$i-PROJ-001"))) {
-                $inPlain = $plain.ContainsKey($pair[0]) -and $plain[$pair[0]] -ceq $pair[1]
-                $have = $null; $err = 0
-                $inLocked = $locked.ContainsKey($pair[0]) -and $dpapi::TryUnprotect($locked[$pair[0]], [ref]$have, [ref]$err) -and $have -ceq $pair[1]
-                if (-not ($inPlain -and $inLocked)) { $lost++ }
+        # The same import of the same plain file: what is said, what is left,
+        # what the locked file then holds.
+        $cut = "{`r`n  `"claude`": `"$K1`",`r`n  `"openai`": `"$O1`",`r`n  `"deepl`": `"deepl-te"
+        $scenes = @(
+            @{ Name = 'two keys, nothing locked yet (M4)'; Plain = "{`"claude`": `"$K1`", `"openai`": `"$O1`"}"; Locked = $null },
+            @{ Name = 'a key over a different one already locked (M4 and which was replaced)'; Plain = "{`"Anthropic`": `" $K2 `"}"; Locked = @{ claude = $K1; openai = $O1 } },
+            @{ Name = 'three keys, two of them replacing'; Plain = "{`"openai`": `"$O2`", `"claude`": `"$K2`", `"gemini`": `"$GEM`"}"; Locked = @{ claude = $K1; openai = $O1 } },
+            @{ Name = 'two spellings of one provider with different keys'; Plain = "{`"anthropic`": `"$K1`", `"openai`": `"$O1`", `"claude`": `"$K2`"}"; Locked = @{ claude = $K2 } },
+            @{ Name = 'a file cut short'; Plain = $cut; Locked = $null },
+            @{ Name = 'a settings file put there by mistake'; Plain = "{`"claude`": `"$K2`", `"window`": {`"x`": 1}, `"debug`": true}"; Locked = $null },
+            @{ Name = 'not a key file at all'; Plain = 'these are my keys'; Locked = @{ claude = $K1 } },
+            @{ Name = 'a file with no keys'; Plain = "{`"_comment`": `"nothing here`", `"claude`": `"`"}"; Locked = @{ claude = $K1 } },
+            @{ Name = 'a read-only file, which cannot be deleted'; Plain = "{`"claude`": `"$K2`"}"; Locked = @{ claude = $K1 }; ReadOnly = $true }
+        )
+        foreach ($scene in $scenes) {
+            $told = @{}
+            foreach ($who in 'core', 'sidekick') {
+                Clear-KeyFiles
+                if ($scene.Locked) { Write-Locked $scene.Locked }
+                [IO.File]::WriteAllText($plainPath, $scene.Plain, $utf8)
+                if ($scene.ReadOnly) { (Get-Item -LiteralPath $plainPath).IsReadOnly = $true }
+                if ($who -eq 'core') {
+                    $r = $store::ImportPlainFile()
+                    $told[$who] = @{ Notice = [string]$r.Notice; Failed = [bool]$r.Failed; Imported = [int]$r.Imported }
+                } else {
+                    $mine = Join-Path $root 'sidekick-notice.txt'
+                    Remove-Item -LiteralPath $mine -ErrorAction SilentlyContinue
+                    Invoke-Phase $exe 'notices'
+                    $got = @{}
+                    if (Test-Path -LiteralPath $mine) { foreach ($l in [IO.File]::ReadAllLines($mine, $utf8)) { $f = $l.Split("`t", 2); $got[$f[0]] = $f[1] } }
+                    $told[$who] = @{ Notice = [string]$got['notice']; Failed = ($got['failed'] -eq '1'); Imported = [int]$got['imported'] }
+                    Remove-Item -LiteralPath $mine -ErrorAction SilentlyContinue
+                }
+                $told[$who].PlainLeft = Test-Path -LiteralPath $plainPath
+                $told[$who].Keys = Read-Locked
+            }
+            $same = ($told.core.Notice -ceq $told.sidekick.Notice) -and ($told.core.Failed -eq $told.sidekick.Failed) -and
+                    ($told.core.Imported -eq $told.sidekick.Imported) -and ($told.core.PlainLeft -eq $told.sidekick.PlainLeft) -and
+                    (Same-Keys $told.core.Keys $told.sidekick.Keys)
+            Check $same "[$bits] import, as core does it: $($scene.Name) - the same notice word for word, the same outcome, the same keys locked"
+            if (-not $same) {
+                Write-Host "      core:     failed=$($told.core.Failed) imported=$($told.core.Imported) plain left=$($told.core.PlainLeft) | $($told.core.Notice)"
+                Write-Host "      sidekick: failed=$($told.sidekick.Failed) imported=$($told.sidekick.Imported) plain left=$($told.sidekick.PlainLeft) | $($told.sidekick.Notice)"
             }
         }
-        Check ($coreOk -eq 40 -and $lost -eq 0) "[$bits] race: Sidekick and core saving 40 keys each at the same moment - all 80 kept, in both files"
-        Remove-Item -LiteralPath (Join-Path $root 'race.ready'), (Join-Path $root 'race.go') -ErrorAction SilentlyContinue
+        Clear-KeyFiles
+
+        # A save beside a plain file: what is left of the plain file, byte for byte.
+        $beside = "{`r`n  `"_comment`": `"mine`",`r`n  `"claude`": `"$K1`",`r`n  `"DeepL`": `"$DL`",`r`n  `"openai`": `"$O1`"`r`n}`r`n"
+        [IO.File]::WriteAllText($plainPath, $beside, $utf8)
+        $coreSaved = $store::Set('claude', $K2)
+        $coreLeft = [Convert]::ToBase64String([IO.File]::ReadAllBytes($plainPath))
+        Clear-KeyFiles
+        [IO.File]::WriteAllText($plainPath, $beside, $utf8)
+        Invoke-Phase $exe 'plain-render'
+        $skLeft = [Convert]::ToBase64String([IO.File]::ReadAllBytes($plainPath))
+        Check ($coreSaved -and $coreLeft -ceq $skLeft) "[$bits] format: after a save beside a plain file, what Sidekick leaves of it is byte for byte what core leaves"
+        Check (@(Get-ChildItem -LiteralPath (Split-Path $plainPath) -Force).Count -eq 1) "[$bits] format: and neither has made a temporary file in the data folder"
         Clear-KeyFiles
     }
+
+    # Several products start at the same moment: three Sidekicks, and core if
+    # there is one, all importing the same plain file and saving keys of
+    # their own.
+    $raceKeys = [ordered]@{}
+    1..15 | ForEach-Object { $raceKeys["race-plain-$_"] = "sk-test-RacePlain-$_-PROJ-001" }
+    Get-ChildItem -LiteralPath $root -Filter 'race.*' | Remove-Item -Force
+    $racers = foreach ($tag in 'a', 'b', 'c') { Start-Phase $exe 'race' $tag }
+    $allReady = $true
+    foreach ($tag in 'a', 'b', 'c') { $allReady = (Wait-File (Join-Path $root "race.ready$tag")) -and $allReady }
+    [IO.File]::WriteAllText($plainPath, ($raceKeys | ConvertTo-Json), $utf8)
+    [IO.File]::WriteAllText((Join-Path $root 'race.go'), 'go')
+    $coreOk = 0; $coreImport = $null
+    if ($store) {
+        $coreImport = $store::ImportPlainFile()
+        1..15 | ForEach-Object { if ($store::Set("race-core-$_", "core-race-$_-PROJ-001")) { $coreOk++ } }
+    }
+    foreach ($p in $racers) { Wait-Phase $p }
+    $locked = Read-Locked
+    $lost = 0
+    if ($null -eq $locked) { $lost = 999 } else {
+        foreach ($id in $raceKeys.Keys) { if ($locked[$id] -cne $raceKeys[$id]) { $lost++ } }
+        foreach ($tag in 'a', 'b', 'c') { 1..15 | ForEach-Object { if ($locked["race-sk$tag-$_"] -cne "sk-race$tag-$_-PROJ-001") { $lost++ } } }
+        if ($store) { 1..15 | ForEach-Object { if ($locked["race-core-$_"] -cne "core-race-$_-PROJ-001") { $lost++ } } }
+    }
+    $with = $(if ($store) { 'three Sidekicks and core' } else { 'three Sidekicks' })
+    $count = $(if ($store) { 75 } else { 60 })
+    Check ($allReady -and $lost -eq 0) "[$bits] race: $with starting at the same moment, each importing the same 15-key plain file and saving 15 keys of its own - all $count keys locked, none lost"
+    Check (-not (Test-Path -LiteralPath $plainPath)) "[$bits] race: the plain file is gone, and deleted once"
+    if ($store) { Check ($coreOk -eq 15 -and -not $coreImport.Failed) "[$bits] race: core's own import and its 15 saves all succeeded" }
+    Check (@(Get-ChildItem -LiteralPath (Split-Path $plainPath) -Force).Count -eq 0) "[$bits] race: nothing is left in the data folder"
+    Get-ChildItem -LiteralPath $root -Filter 'race.*' | Remove-Item -Force
+    Clear-KeyFiles
 
     # Another process holds the locked file, then the plain file.
     Invoke-Phase $exe 'held-setup'
@@ -338,76 +477,122 @@ foreach ($exe in $exes) {
     try { Invoke-Phase $exe 'held-plain' } finally { $held.Dispose() }
     Clear-KeyFiles
 
-    # Killed part-way through saves, ten times: each file is always whole, or
-    # still missing if it was missing before. If a kill leaves one that is
-    # not, every kill is listed: what each file held, when the kill fell, and
-    # the .tmp files it left. A file that was not whole is read again 200 ms
-    # later - a passing clash (a virus scan holding it, say) reads whole by
-    # then, damage does not - and copied to kill-evidence\ in the scratch
-    # folder, which a failed run keeps.
-    $whole = 0; $found = 0; $kills = @()
-    foreach ($n in 1..10) {
-        $had = @{ plain = (Test-Path -LiteralPath $plainPath); locked = (Test-Path -LiteralPath $lockedPath) }
-        $tmpBefore = Get-HalfWritten
+    # The locked file can be written but not read back: files made in its
+    # folder from now on refuse this account the right to read them.
+    # config.json, which is already there, keeps its own rights.
+    Invoke-Phase $exe 'acl-setup'
+    $lockedDir = New-Object IO.DirectoryInfo (Split-Path $lockedPath)
+    $denied = $false
+    try {
+        $cfgInfo = New-Object IO.FileInfo $configPath
+        $cfgAcl = $cfgInfo.GetAccessControl('Access')
+        $cfgAcl.SetAccessRuleProtection($true, $true)
+        $cfgInfo.SetAccessControl($cfgAcl)
+        $deny = New-Object Security.AccessControl.FileSystemAccessRule(
+            [Security.Principal.WindowsIdentity]::GetCurrent().User, 'ReadData', 'ObjectInherit', 'InheritOnly', 'Deny')
+        $dirAcl = $lockedDir.GetAccessControl('Access')
+        $dirAcl.AddAccessRule($deny)
+        $lockedDir.SetAccessControl($dirAcl)
+        $denied = $true
+    } catch { Write-Host "SKIP  [$bits] read-back fails: the scratch folder's access rights could not be changed ($(Get-Why $_.Exception))" }
+    if ($denied) {
+        try { Invoke-Phase $exe 'acl' }
+        finally {
+            $dirAcl = $lockedDir.GetAccessControl('Access')
+            $dirAcl.RemoveAccessRule($deny) | Out-Null
+            $lockedDir.SetAccessControl($dirAcl)
+        }
+        Invoke-Phase $exe 'after-acl'
+    }
+    Clear-KeyFiles
+
+    # A sync tool delivers a new api-keys.json in the middle of an import.
+    # The locked file is held here, so the import waits with the plain file
+    # held; a second Sidekick then renames a new file over the plain file's
+    # name, and only then is the locked file let go.
+    Get-ChildItem -LiteralPath $root -Filter 'arrive.*' | Remove-Item -Force
+    [IO.File]::WriteAllText($plainPath, "{`"claude`": `"$K1`"}", $utf8)
+    [IO.File]::WriteAllBytes($lockedPath, (New-Object byte[] 0))
+    $held = [IO.File]::Open($lockedPath, 'Open', 'Read', 'None')
+    $inTime = $false
+    try {
+        $deliver = Start-Phase $exe 'arrive-deliver'
+        Wait-File (Join-Path $dataRoot 'delivered.json') | Out-Null
+        $import = Start-Phase $exe 'arrive-import'
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $importing = $false
+        while (-not $importing -and $clock.ElapsedMilliseconds -lt 10000) {
+            try { ([IO.File]::Open($plainPath, 'Open', 'Read', 'ReadWrite, Delete')).Dispose(); Start-Sleep -Milliseconds 5 }
+            catch [IO.IOException] { $importing = $true }
+        }
+        $clock.Restart()
+        [IO.File]::WriteAllText((Join-Path $root 'arrive.go'), 'go')
+        $delivered = Wait-File (Join-Path $root 'arrive.done') 5000
+        $inTime = $importing -and $delivered -and $clock.ElapsedMilliseconds -lt 700
+    } finally { $held.Dispose() }
+    Wait-Phase $deliver
+    Wait-Phase $import
+    if (-not $inTime) { Write-Host "      [$bits] the new file was not delivered while the import was waiting; the two results above say nothing about that case - run again" }
+    Check $inTime "[$bits] delivered meanwhile: the new file arrived while the import held the first one"
+    Invoke-Phase $exe 'after-arrive'
+    Get-ChildItem -LiteralPath $root -Filter 'arrive.*' | Remove-Item -Force
+    Clear-KeyFiles
+
+    # Killed part-way through imports and saves, twenty times. After every
+    # kill: the locked file is whole or still missing; the plain file is a
+    # valid key file or gone; no other file is in the data folder; and once
+    # there has been a key, there is always one to use - in the locked file
+    # or, not yet imported, in the plain one. If a kill leaves anything
+    # else, every kill is listed and the files are kept.
+    $good = 0; $kills = @(); $hadKey = $false
+    foreach ($n in 1..20) {
         Remove-Item -LiteralPath (Join-Path $root 'kill.ready') -ErrorAction SilentlyContinue
         $p = Start-Phase $exe 'kill-loop'
         $ready = Wait-File (Join-Path $root 'kill.ready')
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        Start-Sleep -Milliseconds (Get-Random -Minimum 20 -Maximum 300)
+        Start-Sleep -Milliseconds (Get-Random -Minimum 5 -Maximum 250)
         $byItself = $p.HasExited
         if (-not $byItself) { Stop-Process -Id $p.Id -Force }
         $ms = $clock.ElapsedMilliseconds
         $p.WaitForExit()
         Wait-Phase $p -timeoutSec 5 -Killed
-        $ok = -not $byItself
-        $seen = foreach ($f in @(@('plain', $plainPath, $false), @('locked', $lockedPath, $true))) {
-            $which, $path, $isLocked = $f
-            $state = Get-KeyFileState $path $isLocked
-            if (-not ($state -like 'whole*' -or ($state -eq 'missing' -and -not $had[$which]))) {
-                $ok = $false
-                if ($state -eq 'missing') { $state = 'missing, though it was there before this kill' }
-                Start-Sleep -Milliseconds 200
-                $state += '; read again 200 ms later: ' + (Get-KeyFileState $path $isLocked)
-                if (Test-Path -LiteralPath $path) {
-                    $evidence = Join-Path $root "kill-evidence\$bits-$n"
-                    try {
-                        New-Item -ItemType Directory -Force -Path $evidence | Out-Null
-                        Copy-Item -LiteralPath $path -Destination $evidence
-                    } catch { $state += " (not kept: $(Get-Why $_.Exception))" }
-                }
-            }
-            "${which}: $state"
+        Start-Sleep -Milliseconds 50
+        $lockedState = Get-KillState $lockedPath $true
+        $plainState = Get-KillState $plainPath $false
+        $others = @(Get-ChildItem -LiteralPath (Split-Path $plainPath) -Force | Where-Object { $_.Name -ne 'api-keys.json' } | ForEach-Object { $_.Name })
+        $hasKey = (Test-HasClaude $lockedPath $true) -or (Test-HasClaude $plainPath $false)
+        $ok = (-not $byItself) -and ($lockedState -in 'whole', 'missing') -and ($plainState -in 'whole', 'missing') -and
+              ($others.Count -eq 0) -and ($hasKey -or -not $hadKey)
+        if ($ok) { $good++ }
+        else {
+            $evidence = Join-Path $root "kill-evidence\$bits-$n"
+            New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+            foreach ($f in $plainPath, $lockedPath) { if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination $evidence -ErrorAction SilentlyContinue } }
         }
-        if (Test-Path -LiteralPath $lockedPath) { $found++ }
-        if ($ok) { $whole++ }
-        $when = $(if ($byItself) { "Sidekick had stopped by itself (exit code $($p.ExitCode)), not killed" }
-                  elseif (-not $ready) { "killed $ms ms after giving up waiting for it to be ready" }
-                  else { "killed $ms ms after it was ready" })
-        $before = $(if ($had.plain -and $had.locked) { 'both files' } elseif ($had.plain) { 'the plain file only' }
-                    elseif ($had.locked) { 'the locked file only' } else { 'no files' })
-        $kills += "kill $n $(if ($ok) { 'whole' } else { 'NOT WHOLE' }): $when, with $before before it, " +
-            "$((Get-HalfWritten) - $tmpBefore) .tmp file(s) left; $($seen -join '; ')"
+        $kills += "kill $n $(if ($ok) { 'fine' } else { 'NOT FINE' }): $(if ($byItself) { "Sidekick had stopped by itself (exit code $($p.ExitCode))" } else { "killed $ms ms after it was ready" }); " +
+            "locked: $lockedState; plain: $plainState; a usable Anthropic key: $hasKey (before this kill: $hadKey); other files in the data folder: $($others -join ', ')"
+        $hadKey = $hadKey -or $hasKey
     }
-    Check ($whole -eq 10) "[$bits] kill: Sidekick killed part-way through saves 10 times - both files whole every time ($found with a locked file)"
-    if ($whole -ne 10) {
+    Check ($good -eq 20) "[$bits] kill: Sidekick killed part-way through imports and saves 20 times - both files whole, a usable key and no stray file every time"
+    if ($good -ne 20) {
         $kills | ForEach-Object { Write-Host "      [$bits] $_" }
-        if (Test-Path -LiteralPath (Join-Path $root 'kill-evidence')) {
-            Write-Host "      [$bits] the files that were not whole are kept in $(Join-Path $root 'kill-evidence')"
-        }
+        Write-Host "      [$bits] the files are kept in $(Join-Path $root 'kill-evidence')"
     }
     Clear-KeyFiles
-    Get-ChildItem -LiteralPath (Split-Path $lockedPath), (Split-Path $plainPath) -Filter '*.tmp' | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Split-Path $lockedPath) -Filter '*.tmp' | Remove-Item -Force
 }
 
 # --- No key text anywhere but the files meant to hold it in plain ------------
 $keys = @()
 $keyList = Join-Path $root 'keys.txt'
 if (Test-Path -LiteralPath $keyList) { $keys += [IO.File]::ReadAllLines($keyList, $utf8) | Where-Object { $_ } }
-$keys += $DS, 'sk-race-', 'core-race-', 'sk-ant-test-Kill-'
-$plainOnPurpose = @((Join-Path $run 'settings.ini'), (Join-Path $run 'ChatGptAPI.ini'), $keyList, $wrapper)
+$keys += $DS, 'sk-race', 'core-race-', 'sk-ant-test-Kill-', 'sk-test-Kill', 'sk-test-RacePlain-', 'sk-test-long-'
+$plainOnPurpose = @((Join-Path $run 'settings.ini'), (Join-Path $run 'ChatGptAPI.ini'), $keyList, $wrapper,
+    (Join-Path $root 'kill-deliver.json'), (Join-Path $dataRoot 'delivered.json'))
 $leaks = @()
 Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object {
-    $plainOnPurpose -notcontains $_.FullName -and $_.Name -notlike 'stdout-*' -and $_.Name -notlike 'api-keys.json'
+    $plainOnPurpose -notcontains $_.FullName -and $_.Name -notlike 'stdout-*' -and $_.Name -notlike 'api-keys.json' -and
+    $_.DirectoryName -ne (Join-Path $root 'core') -and $_.FullName -notlike (Join-Path $root 'kill-evidence\*')
 } | ForEach-Object {
     $bytes = [IO.File]::ReadAllBytes($_.FullName)
     $asText8 = [Text.Encoding]::UTF8.GetString($bytes)
@@ -422,6 +607,11 @@ Check ($keys.Count -gt 10 -and $leaks.Count -eq 0) "no key text (UTF-8 or UTF-16
 Assert-RealUntouched 'the whole run'
 Write-Host ''
 Write-Host "$($script:passed) passed, $($script:failed) failed"
-if ($script:failed -eq 0 -and -not $Keep) { Remove-Item -LiteralPath $root -Recurse -Force }
+if ($script:failed -eq 0 -and -not $Keep) {
+    # The copy of Plugin Core stays loaded until this process ends, so it
+    # cannot go with the rest; it holds no keys.
+    Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -ne 'core' } | Remove-Item -Recurse -Force
+    try { Remove-Item -LiteralPath $root -Recurse -Force } catch { Write-Host "INFO  left behind (in use until this run ends): $root\core" }
+}
 else { Write-Host "Scratch folder kept: $root" }
 exit $(if ($script:failed -eq 0) { 0 } else { 1 })

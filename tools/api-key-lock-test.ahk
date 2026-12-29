@@ -1,4 +1,4 @@
-; tools/api-key-lock-test.ahk — offline tests for step 1 of "API keys locked
+; tools/api-key-lock-test.ahk — offline tests for step 2 of "API keys locked
 ; to the computer" (lib\sharedkeys.ahk; Plugin Core,
 ; docs/design/api-key-protection.md).
 ;
@@ -6,17 +6,20 @@
 ; the data root (config.json) and the locked key file - at a scratch folder,
 ; writes a small script there that includes Sidekick's lib files and this one,
 ; and runs one phase of it at a time, in 64-bit and 32-bit AutoHotkey. The
-; phases between them check against Plugin Core itself, hold files open, and
-; kill a save half-way. Nothing here starts Sidekick, registers a hotkey or
+; phases between them check against Plugin Core itself, hold files open, take
+; away the right to read one, deliver a file in the middle of an import, and
+; kill Sidekick half-way. Nothing here starts Sidekick, registers a hotkey or
 ; shows a window.
 ;
-; Results go to run\results-<phase>-<bits>.txt as PASS / FAIL / INFO lines.
-; They never contain a key: keys are compared, not printed.
+; Results go to run\results-<phase><tag>-<bits>.txt as PASS / FAIL / INFO
+; lines. They never contain a key: keys are compared, not printed.
 
 global T_Root    := A_Args.Length >= 1 ? A_Args[1] : ""
 global T_Phase   := A_Args.Length >= 2 ? A_Args[2] : ""
-global T_Results := A_ScriptDir "\results-" T_Phase "-" (A_PtrSize * 8) ".txt"
+global T_Tag     := A_Args.Length >= 3 ? A_Args[3] : ""
+global T_Results := A_ScriptDir "\results-" T_Phase T_Tag "-" (A_PtrSize * 8) ".txt"
 global T_Fails   := 0
+global T_Dash    := Chr(0x2013)
 
 ; The test keys. Made up, in the shapes the providers use; the runner checks
 ; that none of them turns up anywhere but the plain files.
@@ -34,6 +37,7 @@ global KEY_ELSE := "sk-ant-test-Elsewhere-PROJ-001"
 global KEY_LEGACY := "sk-test-Legacy-PROJ-001"
 global KEY_ACME := "sk-test-AcmeServer-PROJ-001"
 global KEY_WB  := "sk-test-Workbench-PROJ-001"
+global KEY_CU  := "sk-test-CustomEndpoint-PROJ-001"
 
 T_Main()
 
@@ -42,17 +46,25 @@ T_Main() {
     DirCreate(A_ScriptDir "\data")          ; for SK_Log's sidekick.log
     T_Guard()
     switch T_Phase, false {
-        case "unit":        T_Unit()
-        case "cross-lock":  T_CrossLock()
-        case "cross-read":  T_CrossRead()
-        case "render":      T_Render()
-        case "messages":    T_Messages()
-        case "held-setup":  T_HeldSetup()
-        case "held-locked": T_HeldLocked()
-        case "after-held":  T_AfterHeld()
-        case "held-plain":  T_HeldPlain()
-        case "race":        T_Race()
-        case "kill-loop":   T_KillLoop()
+        case "unit":          T_Unit()
+        case "cross-lock":    T_CrossLock()
+        case "cross-read":    T_CrossRead()
+        case "render":        T_Render()
+        case "messages":      T_Messages()
+        case "notices":       T_Notices()
+        case "plain-render":  T_PlainRender()
+        case "held-setup":    T_HeldSetup()
+        case "held-locked":   T_HeldLocked()
+        case "after-held":    T_AfterHeld()
+        case "held-plain":    T_HeldPlain()
+        case "acl-setup":     T_AclSetup()
+        case "acl":           T_Acl()
+        case "after-acl":     T_AfterAcl()
+        case "arrive-import": T_ArriveImport()
+        case "arrive-deliver": T_ArriveDeliver()
+        case "after-arrive":  T_AfterArrive()
+        case "race":          T_Race()
+        case "kill-loop":     T_KillLoop()
         default:
             T_Line("FAIL  unknown phase '" T_Phase "'")
             ExitApp(2)
@@ -60,13 +72,13 @@ T_Main() {
     ExitApp(T_Fails ? 1 : 0)
 }
 
-; Before anything else: both files Sidekick writes must be in the scratch
+; Before anything else: every file Sidekick writes must be in the scratch
 ; folder, never the user's own. Stops the run otherwise.
 T_Guard() {
     plain := SK_File(), locked := SK_LockedFile()
     ok := T_Root != "" && StrLen(T_Root) > 10
        && InStr(plain, T_Root "\") = 1 && InStr(locked, T_Root "\") = 1
-       && InStr(A_ScriptDir "\", T_Root "\") = 1
+       && InStr(A_ScriptDir "\", T_Root "\") = 1 && InStr(SettingsFile(), T_Root "\") = 1
     if !ok {
         T_Line("ABORT  key files not redirected to the scratch folder: plain=" plain " locked=" locked)
         ExitApp(2)
@@ -88,7 +100,15 @@ T_Unit() {
     T_Damaged()
     T_ParseStrict()
     T_Missing()
-    T_Sync()
+    T_StateTable()
+    T_ImportNotices()
+    T_Invalid()
+    T_TwoSpellings()
+    T_ReadBack()
+    T_DeleteFails()
+    T_SaveBesidePlain()
+    T_Own()
+    T_Legacy()
     T_Unknown()
     T_NoBlankKey()
     T_Window()
@@ -98,7 +118,7 @@ T_Unit() {
 
 T_KeyList() {
     out := ""
-    for k in [K1, K2, O1, O2, DL, GT, GEM, MI, UNI, KEY_OLD, KEY_ELSE, KEY_LEGACY, KEY_ACME, KEY_WB]
+    for k in [K1, K2, O1, O2, DL, GT, GEM, MI, UNI, KEY_OLD, KEY_ELSE, KEY_LEGACY, KEY_ACME, KEY_WB, KEY_CU]
         out .= k "`n"
     return out
 }
@@ -120,48 +140,63 @@ T_Contract() {
     T_Check(!SK_Unlock(T_Flip(blob), &k, &e) && e != 0, "contract: a flipped byte is refused")
 }
 
+; A save writes the locked file and nothing else.
 T_RoundTrip() {
     T_Reset()
     T_Check(SK_KeySet("anthropic", K1), "round trip: the save succeeds")
-    T_Check(T_PlainHas("claude", K1), "round trip: in the plain file under the plugins' id")
-    T_Check(T_LockedUnlocks("claude", K1), "round trip: in the locked file, locked")
+    T_Check(T_LockedUnlocks("claude", K1), "round trip: in the locked file, locked, under the plugins' id")
+    T_Check(!FileExist(SK_File()), "round trip: no plain api-keys.json is created")
+    T_Eq(T_Count(T_Dir(SK_File()) "\*"), 0, "round trip: nothing at all is written in the data folder")
+    T_Eq(IniRead(SettingsFile(), "Keys", "anthropic", ""), "", "round trip: nothing is written to settings.ini [Keys]")
     raw := T_Bytes(SK_LockedFile())
     T_Check(NumGet(raw, 0, "UChar") = 0x7B, "round trip: the locked file has no byte-order mark")
     text := T_Text(SK_LockedFile())
     T_Check(!InStr(text, K1, true), "round trip: the key's text is not in the locked file")
     T_Check(InStr(text, "`r`n") && InStr(text, '"_comment": "Supervertaler API keys, locked by Windows'), "round trip: CRLF, and the comment saying what the file is")
     T_Eq(T_Count(T_Dir(SK_LockedFile()) "\*.tmp"), 0, "round trip: no temporary file left")
+    T_Same(SK_Key("anthropic"), K1, "round trip: read from the locked file")
+    T_Eq(SK_Find("anthropic")["status"], "present", "round trip: present")
+    T_Eq(SK_Problem(SK_Find("anthropic"), "anthropic"), "", "round trip: nothing to say")
 
     before := T_Bytes(SK_LockedFile())
     T_Check(SK_KeySet("anthropic", K1), "round trip: saving the same key again succeeds")
     T_Check(T_SameBytes(before, T_Bytes(SK_LockedFile())), "round trip: and writes nothing")
 
-    FileDelete(SK_File())
-    T_Same(SK_Key("anthropic"), K1, "round trip: with the plain file gone, read from the locked file")
-    T_Eq(SK_Find("anthropic")["status"], "present", "round trip: present")
-    T_Eq(SK_Problem(SK_Find("anthropic"), "anthropic"), "", "round trip: nothing to say")
+    T_Check(SK_KeySet("custom", KEY_CU), "round trip: the custom endpoint's key")
+    T_Check(T_LockedUnlocks("custom_openai", KEY_CU) && InStr(T_Text(SK_LockedFile()), '"custom_openai"', true),
+        "round trip: is stored under custom_openai, the id Plugin Core would rename it to")
+    T_Same(SK_Key("custom"), KEY_CU, "round trip: and reads back as Sidekick's custom")
 
-    T_Check(SK_KeySet("anthropic", K1), "round trip: saved again, which writes the plain file back")
     T_Check(SK_KeySet("anthropic", ""), "removal: succeeds")
-    T_Check(!T_PlainRaw().Has("claude"), "removal: gone from the plain file")
     T_Check(!T_LockedRaw().Has("claude"), "removal: gone from the locked file")
     T_Eq(SK_Find("anthropic")["status"], "absent", "removal: absent")
+    T_Check(!FileExist(SK_File()), "removal: still no plain file")
 }
 
-; Step 1: the plain file first, then the locked one, then settings.ini.
+; Step 2: the locked file when this account can unlock its key, else a plain
+; file still there, else Sidekick's own copy.
 T_ReadOrder() {
     T_Reset()
     T_WritePlain(Map("claude", K1))
     T_WriteLocked(Map("claude", SK_Lock(K2)))
-    T_Same(SK_Key("anthropic"), K1, "read order: the plain file decides when it has the key")
-    T_WritePlain(Map("openai", O1))
-    T_Same(SK_Key("anthropic"), K2, "read order: else the locked file")
+    T_Same(SK_Key("anthropic"), K2, "read order: the locked file decides when it has a readable key")
+    T_WriteLocked(Map("openai", SK_Lock(O1)))
+    T_Same(SK_Key("anthropic"), K1, "read order: else a plain file that is still there")
+    T_WriteLocked(Map("claude", T_LockWithEntropy(K2)))
+    T_Same(SK_Key("anthropic"), K1, "read order: also when the locked entry can't be unlocked")
+    T_WriteLocked(Map("claude", ""))
+    T_Same(SK_Key("anthropic"), K1, "read order: and when it is blank")
+    T_WritePlain(Map("anthropic", K1))
+    T_Same(SK_Key("anthropic"), K1, "read order: a plain file may say anthropic for claude")
+    FileDelete(SK_File())
     FileDelete(SK_LockedFile())
     IniWrite(KEY_OLD, SettingsFile(), "Keys", "anthropic")
-    T_Same(SK_Key("anthropic"), KEY_OLD, "read order: else settings.ini [Keys], as before")
+    T_Same(SK_Key("anthropic"), KEY_OLD, "read order: else settings.ini [Keys], until it is imported")
     T_WriteLocked(Map("claude", T_LockWithEntropy(K2)))
     T_Eq(SK_Find("anthropic")["status"], "unreadable", "read order: a locked key that can't be read ends the search")
     T_Same(SK_Key("anthropic"), "", "read order: and settings.ini's older copy is not handed out")
+    T_WriteLocked(Map("Anthropic", SK_Lock(K2)))
+    T_Same(SK_Key("anthropic"), K2, "read order: a locked entry spelt Anthropic is the claude key, as Plugin Core reads it")
 }
 
 ; A key locked under another account, made for real: locked with an entropy,
@@ -178,8 +213,8 @@ T_Unreadable() {
     T_Same(SK_KeyFor("anthropic", &problem), "", "unreadable: no key handed out")
     T_Eq(problem, T_M2("Anthropic"), "unreadable: M2 when an action needs it")
     T_Eq(SK_Note(found, "anthropic"), T_M1("Anthropic"), "unreadable: M1 under the key box")
-    log := T_LogText()
-    T_Check(InStr(log, "claude key cannot be unlocked") && InStr(log, "Windows error 0x"), "unreadable: Windows' code is logged")
+    logged := T_LogText()
+    T_Check(InStr(logged, "claude key cannot be unlocked") && InStr(logged, "Windows error 0x"), "unreadable: Windows' code is logged")
     T_Check(T_SameBytes(before, T_Bytes(SK_LockedFile())), "unreadable: reading changes nothing")
 
     T_Check(SK_KeySet("openai", O2), "unreadable: another provider's key saved")
@@ -189,7 +224,6 @@ T_Unreadable() {
     T_Eq(SK_Find("anthropic")["status"], "unreadable", "unreadable: still reported")
     T_Check(SK_KeySet("anthropic", K2), "unreadable: a new key saved")
     T_Check(T_LockedUnlocks("claude", K2), "unreadable: the new key replaced it")
-    FileDelete(SK_File())
     T_Same(SK_Key("anthropic"), K2, "unreadable: and reads from the locked file")
 }
 
@@ -211,28 +245,32 @@ T_Damaged() {
     SK_KeySet("anthropic", K1)
     full := T_Text(SK_LockedFile())
     T_WriteText(SK_LockedFile(), SubStr(full, 1, StrLen(full) - 20))
-    FileDelete(SK_File())
     path := SK_LockedFile()
 
     found := SK_Find("anthropic")
     T_Eq(found["status"] "/" found["why"], "unreadable/damaged", "damaged: every key in it unreadable")
-    T_Eq(SK_Problem(found, "anthropic"), "Can't use your Anthropic key " Chr(0x2013) " the file holding your locked API keys is damaged: "
+    T_Eq(SK_Problem(found, "anthropic"), "Can't use your Anthropic key " T_Dash " the file holding your locked API keys is damaged: "
         . path ". Paste the key in again in Settings " Chr(0x2192) " AI providers.", "damaged: M2 names the file")
-    T_Eq(SK_Note(found, "anthropic"), "Your Anthropic key can't be read " Chr(0x2013) " the file holding your locked API keys is damaged: "
+    T_Eq(SK_Note(found, "anthropic"), "Your Anthropic key can't be read " T_Dash " the file holding your locked API keys is damaged: "
         . path ". Paste the key in again; the damaged file will be set aside, not deleted.", "damaged: M1 names the file")
+
+    IniWrite(KEY_OLD, SettingsFile(), "Keys", "gemini")
+    r := SK_ImportOwn()
+    T_Check(r["failed"] && r["notice"] = "" && T_Asides().Length = 0, "damaged: Sidekick's own copies are not imported past it, and it is not touched")
+    T_Eq(IniRead(SettingsFile(), "Keys", "gemini", ""), KEY_OLD, "damaged: settings.ini keeps its key meanwhile")
+    IniDelete(SettingsFile(), "Keys")
 
     T_WritePlain(Map("claude", K1, "openai", O1))
     damaged := T_Bytes(path)
-    r := SK_SyncLocked()
+    r := SK_ImportPlain()
     asides := T_Asides()
-    T_Eq(asides.Length, 1, "damaged: the sync sets it aside")
+    T_Eq(asides.Length, 1, "damaged: the import sets it aside")
     if (asides.Length = 1) {
         T_Check(RegExMatch(asides[1], "\\api-keys\.locked\.damaged-\d{8}-\d{6}\.json$"), "damaged: as api-keys.locked.damaged-<stamp>.json")
         T_Check(T_SameBytes(damaged, T_Bytes(asides[1])), "damaged: byte for byte")
-        T_Eq(r["notice"], T_M6(asides[1]), "damaged: the notice is M6, naming the copy")
+        T_Eq(r["notice"], T_M4(2, SK_File()) " " T_M6(asides[1]), "damaged: the notice is M4, then M6 naming the copy")
     }
-    T_Eq(SK_SyncNotice, r["notice"], "damaged: kept for the providers window")
-    T_Eq(r["locked"], 2, "damaged: both plain keys locked afresh")
+    T_Check(r["imported"] = 2 && !r["failed"] && !FileExist(SK_File()), "damaged: both plain keys locked afresh, the plain file removed")
     T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("openai", O1), "damaged: the new file holds them")
 
     T_WriteText(path, "{ garbage")
@@ -259,6 +297,16 @@ T_ParseStrict() {
     T_Check(entries.Has(Chr(0x1F600) " Acme"), "strict: a \u pair beyond U+FFFF, as Python writes it")
     SK_ParseLocked('{"Claude":"AQ"}', &entries)
     T_Check(entries.Has("claude"), "strict: ids are case-insensitive")
+    SK_ParseLocked('{"custom":"AQ","X.AI":"B","Trados:custom:Acme":"C"}', &entries)
+    T_Check(entries.Has("custom_openai") && entries.Has("grok") && InStr(SK_RenderLocked(entries), '"Trados:custom:Acme"', true),
+        "strict: a second name for a provider becomes the first; any other id is kept as spelt")
+
+    SK_ParseObject('{"a":"1","b":null,"c":5,"d":{"x":"y"},"e":[],"a":"2","A":"3","f":true}', &pairs)
+    shape := ""
+    for p in pairs
+        shape .= p[1] ":" p[2] ":" p[3] " "
+    T_Eq(shape, "a:string:2 b:null: c:other: d:other: e:other: A:string:3 f:other: ",
+        "strict: an object's own entries with their kinds; a name twice keeps its first place and last value")
 
     bad := ['{"claude": "AQ",', '{"claude": "AQ"', '{"claude": "AQ"} x', '["claude"]', '"claude"',
             '{"claude": AQ}', '{"claude" "AQ"}', '{claude: "AQ"}', "{'claude': 'AQ'}", '{"claude": "A',
@@ -280,63 +328,443 @@ T_ParseStrict() {
 T_Missing() {
     T_Reset()
     T_Eq(SK_Find("anthropic")["status"], "absent", "missing: no file at all is absent")
-    r := SK_SyncLocked()
-    T_Check(r["locked"] = 0 && !r["failed"], "missing: a sync with no plain file does nothing, and is no failure")
+    r := SK_ImportPlain()
+    T_Check(r["imported"] = 0 && !r["failed"] && r["notice"] = "", "missing: an import with no plain file does nothing, and is no failure")
+    r := SK_ImportOwn()
+    T_Check(r["imported"] = 0 && !r["failed"] && r["notice"] = "", "missing: nor does one with nothing in settings.ini")
+    T_Eq(SK_ImportKeys(), "", "missing: the whole start-up import has nothing to say")
     T_Check(!FileExist(SK_LockedFile()), "missing: and creates no locked file")
     T_Check(SK_KeySet("anthropic", ""), "missing: removing a key from no files succeeds")
     T_Check(!FileExist(SK_LockedFile()) && !FileExist(SK_File()), "missing: and leaves no empty file behind")
+    T_Eq(SK_NoKey("anthropic"), "No API key set for Anthropic. Add one in Settings " Chr(0x2192) " AI providers.", "missing: the sentence for no key at all, as the plugins say it")
 
     cfg := EnvGet("APPDATA") "\Supervertaler\config.json"
     FileMove(cfg, cfg ".off")
     try {
         T_Eq(SK_File(), "", "missing: no data root")
-        T_Check(!SK_KeySet("anthropic", K1), "missing: a save without a data root says false, as before")
-        T_Check(!FileExist(SK_LockedFile()), "missing: and locks nothing")
-        T_Check(SK_SyncLocked()["locked"] = 0, "missing: the sync has nothing to do")
-        T_WriteLocked(Map("claude", SK_Lock(K2)))
-        T_Same(SK_Key("anthropic"), K2, "missing: the locked file is read without a data root")
+        T_Check(SK_KeySet("anthropic", K1), "missing: a save without a data root still locks the key")
+        T_Same(SK_Key("anthropic"), K1, "missing: which is read without a data root")
+        T_Check(SK_ImportPlain()["notice"] = "", "missing: the import has nothing to do")
     } finally {
         FileMove(cfg ".off", cfg)
     }
 }
 
-; The start-up sync adds and replaces, never removes.
-T_Sync() {
-    T_Reset()
-    T_WritePlain(Map("_comment", "x", "claude", K1, "openai", O1, "deepl", DL, "google", GT, "n", 5, "blank", "  "))
-    r := SK_SyncLocked()
-    T_Eq(r["locked"] "/" r["failed"], "4/0", "sync: the four keys locked, the comment, a number and a blank left out")
-    T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("openai", O1) && T_LockedUnlocks("deepl", DL) && T_LockedUnlocks("google", GT), "sync: each one unlocks to its key")
-    T_Check(InStr(T_LogText(), "API keys: 4 locked to this computer."), "sync: logged")
+; Every combination of plain file and locked file: what a read gives before,
+; what the import does, what a read gives after, and a second import.
+T_StateTable() {
+    wrong := 0, rows := 0
+    for plainIs in ["absent", "K1", "K2", "empty", "damaged"] {
+        for lockedIs in ["absent", "K1", "K2", "unreadable", "damaged"] {
+            T_Reset()
+            switch plainIs {
+                case "K1":      T_WritePlain(Map("claude", K1))
+                case "K2":      T_WritePlain(Map("claude", K2))
+                case "empty":   T_WriteText(SK_File(), "{}")
+                case "damaged": T_WriteText(SK_File(), '{"claude": "sk-ant-')
+            }
+            switch lockedIs {
+                case "K1":         T_WriteLocked(Map("claude", SK_Lock(K1)))
+                case "K2":         T_WriteLocked(Map("claude", SK_Lock(K2)))
+                case "unreadable": T_WriteLocked(Map("claude", T_LockWithEntropy(KEY_ELSE)))
+                case "damaged":    T_WriteText(SK_LockedFile(), "{ damaged")
+            }
+            plainKey := (plainIs = "K1") ? K1 : (plainIs = "K2") ? K2 : ""
+            lockedKey := (lockedIs = "K1") ? K1 : (lockedIs = "K2") ? K2 : ""
+            lockedOnly := (lockedKey != "") ? "present" : (lockedIs = "absent") ? "absent" : "unreadable"
+            plainBytes := T_Bytes(SK_File())
+            where := "plain " plainIs ", locked " lockedIs ": "
+            rows++
 
-    before := T_Bytes(SK_LockedFile())
-    r := SK_SyncLocked()
-    T_Eq(r["locked"], 0, "sync: nothing to change")
-    T_Check(T_SameBytes(before, T_Bytes(SK_LockedFile())), "sync: and nothing written")
+            ; A read before the import.
+            found := SK_Find("anthropic")
+            wantKey := (lockedKey != "") ? lockedKey : plainKey
+            ok := (wantKey != "") ? (found["status"] = "present" && found["key"] == wantKey) : (found["status"] = lockedOnly)
+            wrong += T_Row(ok, where "a read before the import")
 
-    T_WritePlain(Map("claude", K2))
-    T_Eq(SK_SyncLocked()["locked"], 1, "sync: a different plain key replaces the locked one")
-    T_Check(T_LockedUnlocks("claude", K2) && T_LockedUnlocks("openai", O1), "sync: and the others stay")
+            ; The import.
+            r := SK_ImportPlain()
+            if (plainIs = "absent") {
+                ok := !r["failed"] && r["notice"] = "" && r["imported"] = 0
+            } else if (plainKey != "") {
+                want := T_M4(1, SK_File())
+                if (lockedKey != "" && !(lockedKey == plainKey))
+                    want .= " It replaced the Anthropic key saved on this computer with the one from the file."
+                if (lockedIs = "damaged")
+                    want .= " " T_M6(T_Asides().Length ? T_Asides()[1] : "?")
+                ok := !r["failed"] && r["imported"] = 1 && r["notice"] == want
+                   && !FileExist(SK_File()) && T_LockedUnlocks("claude", plainKey)
+            } else if (plainIs = "empty") {
+                ok := !r["failed"] && r["notice"] = "" && !FileExist(SK_File())
+            } else {
+                ok := r["failed"] && T_SameBytes(plainBytes, T_Bytes(SK_File()))
+                   && r["notice"] == "The file " SK_File() " is not a valid API key file, so it has been left where it is. Correct it, or delete it if you no longer need it."
+            }
+            wrong += T_Row(ok, where "the import (" r["notice"] ")")
 
-    T_WriteLocked(Map("claude", T_LockWithEntropy(K1), "openai", SK_Lock(O1)))
-    T_Eq(SK_SyncLocked()["locked"], 1, "sync: an entry that can't be read is replaced by the plain key")
-    T_Check(T_LockedUnlocks("claude", K2), "sync: which now unlocks")
+            ; A read after it.
+            found := SK_Find("anthropic")
+            wantKey := (plainKey != "") ? plainKey : lockedKey
+            ok := (wantKey != "") ? (found["status"] = "present" && found["key"] == wantKey) : (found["status"] = lockedOnly)
+            wrong += T_Row(ok, where "a read after the import")
 
-    before := T_Bytes(SK_LockedFile())
-    T_WriteText(SK_File(), "{}")
-    T_Check(SK_SyncLocked()["locked"] = 0 && T_SameBytes(before, T_Bytes(SK_LockedFile())), "sync: an empty plain file removes nothing")
-    T_WriteText(SK_File(), '{"claude": "sk-ant-')
-    r := SK_SyncLocked()
-    T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_LockedFile())), "sync: a damaged plain file removes nothing, and is reported")
-    T_Check(T_LockedUnlocks("claude", K2), "sync: the locked key is still there")
+            ; The next start.
+            before := T_Bytes(SK_LockedFile())
+            r := SK_ImportPlain()
+            ok := (plainIs = "damaged") ? r["failed"] : (!r["failed"] && r["notice"] = "")
+            wrong += T_Row(ok && T_SameBytes(before, T_Bytes(SK_LockedFile())), where "a second import changes nothing")
+        }
+    }
+    T_Check(wrong = 0, "state table: " rows " combinations of plain file and locked file - read, import, read, import again")
 }
 
-; Entries Sidekick does not know survive its writes - in both files.
+; Counted only when wrong, so the table is one line when it passes.
+T_Row(ok, name) {
+    if !ok
+        T_Check(false, "state table: " name)
+    return ok ? 0 : 1
+}
+
+; What the import says, word for word.
+T_ImportNotices() {
+    T_Reset()
+    T_WritePlain(Map("_comment", "x", "claude", K1, "openai", O1, "deepl", DL, "google", GT, "blank", "  ", "nothing", ""))
+    r := SK_ImportPlain()
+    T_Eq(r["notice"], "Locked 4 API keys from " SK_File() " to this computer and removed the file. If that folder was ever shared or synced, replace those keys at the provider " T_Dash " see Help.",
+        "import: M4 for four keys - the comment and the blanks are not keys")
+    T_Check(r["imported"] = 4 && !r["failed"] && !FileExist(SK_File()), "import: four locked, the plain file deleted")
+    T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("openai", O1) && T_LockedUnlocks("deepl", DL) && T_LockedUnlocks("google", GT), "import: each one unlocks to its key")
+    T_Check(InStr(T_LogText(), "Locked 4 API keys from "), "import: logged")
+    T_Eq(T_Count(T_Dir(SK_File()) "\*"), 0, "import: nothing is left in the data folder's settings")
+
+    T_WritePlain(Map("openai", O2))
+    T_Eq(SK_ImportPlain()["notice"], "Locked 1 API key from " SK_File() " to this computer and removed the file. If that folder was ever shared or synced, replace that key at the provider " T_Dash " see Help."
+        . " It replaced the OpenAI key saved on this computer with the one from the file.", "import: M4 for one key, and the saved key it replaced")
+    T_Check(T_LockedUnlocks("openai", O2) && T_LockedUnlocks("claude", K1), "import: the file's key won, the others stay")
+
+    T_WritePlain(Map("openai", O2))
+    T_Eq(SK_ImportPlain()["notice"], T_M4(1, SK_File()), "import: the same key again is not a replacement")
+
+    T_WritePlain(Map("openai", O1, "anthropic", K2, "gemini", GEM))
+    T_Eq(SK_ImportPlain()["notice"], T_M4(3, SK_File()) " It replaced the Anthropic and OpenAI keys saved on this computer with the ones from the file.",
+        "import: each replaced provider is named, not the new one")
+
+    T_WriteLocked(Map("claude", T_LockWithEntropy(KEY_ELSE)))
+    T_WritePlain(Map("claude", K1))
+    T_Eq(SK_ImportPlain()["notice"], T_M4(1, SK_File()), "import: an entry this account could not unlock was no key the user had here")
+    T_Check(T_LockedUnlocks("claude", K1), "import: it is replaced all the same")
+
+    for text in ["", "  `r`n", "{}", '{"_comment": "nothing here"}', '{"claude": "", "openai": null}'] {
+        before := T_Bytes(SK_LockedFile())
+        T_WriteText(SK_File(), text)
+        r := SK_ImportPlain()
+        T_Check(!r["failed"] && r["notice"] = "" && !FileExist(SK_File()) && T_SameBytes(before, T_Bytes(SK_LockedFile())),
+            "import: a plain file with no keys " T_Show(text) " is deleted without a notice, and removes nothing")
+    }
+
+    ; The company-key and hand-typed routes: a file dropped in later, in
+    ; UTF-8 with a byte-order mark, a trailing space in the key.
+    T_WriteText(SK_File(), Chr(0xFEFF) '{ "anthropic" : "  ' K2 '  " }')
+    r := SK_ImportPlain()
+    T_Check(!r["failed"] && T_LockedUnlocks("claude", K2) && !FileExist(SK_File()), "import: a key file dropped in later, typed by hand, is locked (trimmed) and removed")
+
+    T_Reset()
+    T_WritePlain(Map("claude", K1))
+    IniWrite(K1, SettingsFile(), "Keys", "anthropic")
+    IniWrite(GEM, SettingsFile(), "Keys", "gemini")
+    said := SK_ImportKeys()
+    T_Eq(said, T_M4(1, SK_File()) " " T_OwnNotice(2), "start-up: the plain file, then Sidekick's own copies, in one notice")
+    T_Eq(SK_ImportNotice, said, "start-up: kept for the providers window")
+    T_Eq(SK_ImportKeys(), "", "start-up: and the next start has nothing to say")
+}
+
+; A file that is not a valid key file is never deleted.
+T_Invalid() {
+    T_Reset()
+    cut := '{`r`n  "claude": "' K1 '",`r`n  "openai": "' O1 '",`r`n  "deepl": "deepl-te'
+    T_WriteText(SK_File(), cut)
+    before := T_Bytes(SK_File())
+    T_Same(SK_Key("anthropic"), K1, "invalid file: a key in a file cut short is still read")
+    r := SK_ImportPlain()
+    T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_File())), "invalid file: cut short - left byte for byte, and reported")
+    T_Eq(r["notice"], "The file " SK_File() " is not a valid API key file, so it has been left where it is. The 2 API keys found in it are locked to this computer; check the file, then delete it.",
+        "invalid file: the notice says what was done with it")
+    T_Check(r["imported"] = 2 && T_LockedUnlocks("claude", K1) && T_LockedUnlocks("openai", O1) && !T_LockedRaw().Has("deepl"),
+        "invalid file: the keys that can be made out are locked, since that only adds")
+    r := SK_ImportPlain()
+    T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_File())), "invalid file: and it is still there at the next start")
+
+    cases := Map(
+        "a comma too many", '{"claude": "' K2 '",}',
+        "a settings file put there by mistake", '{"claude": "' K2 '", "window": {"x": 1}, "debug": true}',
+        "a number where a key should be", '{"claude": "' K2 '", "openai": 12345}')
+    for what, text in cases {
+        T_Reset()
+        T_WriteText(SK_File(), text)
+        before := T_Bytes(SK_File())
+        r := SK_ImportPlain()
+        T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_File())) && T_LockedUnlocks("claude", K2)
+            && r["notice"] == "The file " SK_File() " is not a valid API key file, so it has been left where it is. The 1 API key found in it is locked to this computer; check the file, then delete it.",
+            "invalid file: " what " - kept, its one key locked, reported")
+    }
+    for what, text in Map("not JSON at all", "these are my keys", "a list", '["a", "b"]', "zero bytes of zeros", Chr(1) Chr(1) Chr(1)) {
+        T_Reset()
+        T_WriteLocked(Map("claude", SK_Lock(K1)))
+        lockedBefore := T_Bytes(SK_LockedFile())
+        T_WriteText(SK_File(), text)
+        before := T_Bytes(SK_File())
+        r := SK_ImportPlain()
+        T_Check(r["failed"] && r["imported"] = 0 && T_SameBytes(before, T_Bytes(SK_File())) && T_SameBytes(lockedBefore, T_Bytes(SK_LockedFile()))
+            && r["notice"] == "The file " SK_File() " is not a valid API key file, so it has been left where it is. Correct it, or delete it if you no longer need it.",
+            "invalid file: " what " - kept, nothing locked, the locked file untouched")
+    }
+}
+
+; Two names for one provider with two different keys: neither is locked and
+; the file stays.
+T_TwoSpellings() {
+    T_Reset()
+    T_WriteLocked(Map("claude", SK_Lock(KEY_OLD)))
+    T_WriteText(SK_File(), '{"anthropic": "' K1 '", "openai": "' O1 '", "claude": "' K2 '"}')
+    before := T_Bytes(SK_File())
+    r := SK_ImportPlain()
+    T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_File())), "two spellings: the file is kept, byte for byte, and reported")
+    T_Eq(r["notice"], 'The file ' SK_File() ' holds two different keys for Anthropic (written as "anthropic" and "claude"), so it has been left where it is and neither has been locked. Take out the one you do not use. The other 1 API key in it is locked to this computer.',
+        "two spellings: named, with what to do")
+    T_Check(T_LockedUnlocks("claude", KEY_OLD), "two spellings: neither is locked - the key used before is still the one in use")
+    T_Same(SK_Key("anthropic"), KEY_OLD, "two spellings: and still read")
+    T_Check(T_LockedUnlocks("openai", O1), "two spellings: the other key in the file is locked")
+
+    T_Reset()
+    T_WriteText(SK_File(), '{"Claude": "' K1 '", "claude": "' K2 '", "xai": "x1-test-PROJ-001", "grok": "x2-test-PROJ-001"}')
+    r := SK_ImportPlain()
+    T_Eq(r["notice"], 'The file ' SK_File() ' holds two different keys for Anthropic (written as "Claude" and "claude"); xAI (written as "xai" and "grok"), so it has been left where it is and neither has been locked. Take out the one you do not use.',
+        "two spellings: the same name in another case, and two providers at once")
+    T_Check(r["failed"] && FileExist(SK_File()) && !FileExist(SK_LockedFile()), "two spellings: nothing locked, nothing deleted")
+
+    T_Reset()
+    T_WriteText(SK_File(), '{"anthropic": "' K1 '", "claude": " ' K1 ' ", "CLAUDE": ""}')
+    r := SK_ImportPlain()
+    T_Check(!r["failed"] && r["notice"] == T_M4(1, SK_File()) && !FileExist(SK_File()) && T_LockedUnlocks("claude", K1),
+        "two spellings: the same key under two names is no clash, and an empty value is no key")
+}
+
+; The check between locking and deleting, on its own.
+T_ReadBack() {
+    T_Reset()
+    keys := SK_NewMap()
+    keys["claude"] := K1, keys["openai"] := O1
+    T_Eq(SK_ReadBackProblem(keys), "the Anthropic key did not read back from the locked key file", "read back: no locked file at all")
+    T_WriteLocked(Map("claude", SK_Lock(K1), "openai", SK_Lock(O1)))
+    T_Eq(SK_ReadBackProblem(keys), "", "read back: every key back as it went in")
+    T_WriteLocked(Map("CLAUDE", SK_Lock(K1), "OpenAI", SK_Lock(O1)))
+    T_Eq(SK_ReadBackProblem(keys), "", "read back: ids spelt in another case are the same ids")
+    T_WriteLocked(Map("claude", SK_Lock(K1)))
+    T_Eq(SK_ReadBackProblem(keys), "the OpenAI key did not read back from the locked key file", "read back: an entry missing")
+    T_WriteLocked(Map("claude", SK_Lock(K2), "openai", SK_Lock(O1)))
+    T_Eq(SK_ReadBackProblem(keys), "the Anthropic key did not read back from the locked key file", "read back: another key")
+    T_WriteLocked(Map("claude", SK_Lock(K1 "x"), "openai", SK_Lock(O1)))
+    T_Check(SK_ReadBackProblem(keys) != "", "read back: one character more is another key")
+    T_WriteLocked(Map("claude", SK_Lock(StrUpper(K1)), "openai", SK_Lock(O1)))
+    T_Check(SK_ReadBackProblem(keys) != "", "read back: the same letters in another case are another key")
+    T_WriteLocked(Map("claude", T_LockWithEntropy(K1), "openai", SK_Lock(O1)))
+    T_Check(SK_ReadBackProblem(keys) != "", "read back: one this account cannot unlock")
+    T_WriteLocked(Map("claude", T_Flip(SK_Lock(K1)), "openai", SK_Lock(O1)))
+    T_Check(SK_ReadBackProblem(keys) != "", "read back: one with a flipped byte")
+    T_WriteText(SK_LockedFile(), '{"claude": "AQAA')
+    T_Eq(SK_ReadBackProblem(keys), "the locked key file could not be read back", "read back: a half-written file")
+}
+
+; A plain file that cannot be deleted or changed (read-only, as a company
+; might hand one out) loses nothing.
+T_DeleteFails() {
+    T_Reset()
+    T_WriteLocked(Map("claude", SK_Lock(KEY_OLD)))
+    T_WritePlain(Map("claude", K1, "openai", O1))
+    FileSetAttrib("+R", SK_File())
+    before := T_Bytes(SK_File())
+    try {
+        r := SK_ImportPlain()
+        T_Check(r["failed"] && r["imported"] = 2 && T_SameBytes(before, T_Bytes(SK_File())), "delete fails: reported, the file is still there, untouched")
+        T_Eq(r["notice"], "Your API keys from " SK_File() " are locked to this computer, but the file could not be removed (Access is denied). Supervertaler tries again at its next start; you can also delete the file yourself."
+            . " It replaced the Anthropic key saved on this computer with the one from the file.", "delete fails: the notice says so, and what to do")
+        T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("openai", O1), "delete fails: the keys are locked all the same")
+        lockedBefore := T_Bytes(SK_LockedFile())
+        r := SK_ImportPlain()
+        T_Check(r["failed"] && !InStr(r["notice"], "It replaced") && T_SameBytes(lockedBefore, T_Bytes(SK_LockedFile())),
+            "delete fails: the next start tries again, writes nothing, and names no replacement")
+
+        ; Saving past a plain file that cannot be changed.
+        T_Check(SK_KeySet("gemini", GEM) && T_LockedUnlocks("gemini", GEM), "read-only plain file: a key it does not mention saves as usual")
+        T_Check(SK_KeySet("anthropic", K1), "read-only plain file: the same key again saves")
+        lockedBefore := T_Bytes(SK_LockedFile())
+        T_Check(!SK_KeySet("anthropic", K2), "read-only plain file: a different key for a provider it holds is refused - the next start would put the file's key back")
+        T_Check(!SK_KeySet("anthropic", ""), "read-only plain file: so is removing that provider's key")
+        T_Check(T_SameBytes(lockedBefore, T_Bytes(SK_LockedFile())) && T_SameBytes(before, T_Bytes(SK_File())), "read-only plain file: a refused save changes nothing")
+        T_Same(SK_Key("anthropic"), K1, "read-only plain file: the key that worked still works")
+        T_Check(InStr(T_LogText(), "holds another key for it and could not be changed"), "read-only plain file: and the log says why")
+    } finally {
+        FileSetAttrib("-R", SK_File())
+    }
+    r := SK_ImportPlain()
+    T_Check(!r["failed"] && !FileExist(SK_File()), "delete fails: once it can be deleted, the next start removes it")
+}
+
+; A save beside a plain file that is still there: lock first, then take the
+; key out of the plain file, in place.
+T_SaveBesidePlain() {
+    T_Reset()
+    T_WritePlain(Map("_comment", "mine", "claude", K1, "openai", O1, "DeepL", DL))
+    T_Check(SK_KeySet("anthropic", K2), "save beside a plain file: succeeds")
+    T_Check(T_LockedUnlocks("claude", K2), "save beside a plain file: the new key is locked")
+    plain := T_PlainRaw()
+    T_Check(!plain.Has("claude") && plain["openai"] == O1 && plain["deepl"] == DL, "save beside a plain file: its key is taken out of the plain file, the others stay")
+    T_Check(!InStr(T_Text(SK_File()), K2, true) && !InStr(T_Text(SK_File()), K1, true), "save beside a plain file: no key is ever added to the plain file")
+    T_Check(SK_ParseObject(T_Text(SK_File()), &pairs) && pairs.Length = 3, "save beside a plain file: what is left is a valid key file")
+    T_Eq(T_Count(T_Dir(SK_File()) "\*"), 1, "save beside a plain file: no temporary file, no second file in the data folder")
+    T_Same(SK_Key("anthropic"), K2, "save beside a plain file: the saved key is read")
+    T_Same(SK_Key("openai"), O1, "save beside a plain file: the others are still read from the plain file")
+
+    before := T_Bytes(SK_File())
+    T_Check(SK_KeySet("gemini", GEM), "save beside a plain file: a key the file does not hold")
+    T_Check(T_SameBytes(before, T_Bytes(SK_File())), "save beside a plain file: leaves it alone")
+
+    T_Check(SK_KeySet("openai", ""), "removal beside a plain file: succeeds")
+    T_Eq(SK_Find("openai")["status"], "absent", "removal beside a plain file: gone from both, not read back from the plain file")
+    T_Check(SK_KeySet("deepl", DL), "save beside a plain file: the last key")
+    left := T_Text(SK_File())
+    T_Check(SK_ParseObject(left, &pairs) && pairs.Length = 1 && pairs[1][1] == "_comment", "save beside a plain file: with no key left it is still valid JSON")
+    r := SK_ImportPlain()
+    T_Check(!r["failed"] && r["notice"] = "" && !FileExist(SK_File()), "save beside a plain file: and the next start removes it without a word")
+    T_Check(T_LockedUnlocks("claude", K2) && T_LockedUnlocks("deepl", DL) && T_LockedUnlocks("gemini", GEM), "save beside a plain file: every saved key is in the locked file")
+
+    ; Shorter contents over longer ones, in place: no stale bytes after it.
+    T_Reset()
+    long := Map("claude", K1)
+    Loop 30
+        long["provider" A_Index] := "sk-test-long-" A_Index "-PROJ-001"
+    T_WriteText(SK_File(), Jxon_Dump(long, 2) Format("{:2000}", ""))      ; and a long tail of blanks
+    T_Check(SK_KeySet("anthropic", K2), "in place: a save beside a long plain file")
+    text := T_Text(SK_File())
+    T_Check(SK_ParseObject(text, &pairs) && pairs.Length = 31 && SubStr(text, -3) == "}`r`n", "in place: the file is cut to its new length, valid, nothing stale after it")
+}
+
+; Sidekick's own old copy: settings.ini [Keys].
+T_Own() {
+    ini := SettingsFile()
+    T_Reset()
+    IniWrite(K1, ini, "Keys", "anthropic")
+    IniWrite(" " DL " ", ini, "Keys", "deepl")
+    IniWrite(KEY_CU, ini, "Keys", "custom")
+    IniWrite("", ini, "Keys", "openai")
+    IniWrite("^!t", ini, "Hotkeys", "QuickTrans")
+    r := SK_ImportOwn()
+    T_Check(!r["failed"] && r["imported"] = 3, "own copies: three keys in settings.ini [Keys] are locked")
+    T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("deepl", DL) && T_LockedUnlocks("custom_openai", KEY_CU), "own copies: each under the shared id, trimmed")
+    T_Eq(IniRead(ini, "Keys", "anthropic", "?") IniRead(ini, "Keys", "deepl", "?") IniRead(ini, "Keys", "custom", "?"), "", "own copies: and blanked in settings.ini")
+    T_Eq(IniRead(ini, "Hotkeys", "QuickTrans", ""), "^!t", "own copies: the rest of settings.ini is as it was")
+    T_Eq(r["notice"], "Locked 3 API keys from " ini " to this computer and removed them from that file. If that folder was ever shared or synced, replace those keys at the provider " T_Dash " see Help.",
+        "own copies: the notice")
+    for k in [K1, DL, KEY_CU]
+        T_Check(!InStr(T_Text(ini), k, true), "own copies: no key text left in settings.ini")
+    T_Same(SK_Key("anthropic"), K1, "own copies: the key is read from the locked file")
+    T_Same(SK_Key("custom"), KEY_CU, "own copies: the custom endpoint's key too")
+    r := SK_ImportOwn()
+    T_Check(!r["failed"] && r["notice"] = "" && r["imported"] = 0, "own copies: the next start has nothing to do")
+
+    ; Never over a key a shared file already holds.
+    T_Reset()
+    T_WriteLocked(Map("claude", SK_Lock(K2), "gemini", T_LockWithEntropy(KEY_ELSE)))
+    T_WritePlain(Map("openai", O2))
+    IniWrite(K1, ini, "Keys", "anthropic")
+    IniWrite(GEM, ini, "Keys", "gemini")
+    IniWrite(O1, ini, "Keys", "openai")
+    r := SK_ImportOwn()
+    T_Check(T_LockedUnlocks("claude", K2), "own copies: a key the locked file already holds is not overwritten")
+    T_Eq(IniRead(ini, "Keys", "anthropic", "?"), "", "own copies: and the older copy in settings.ini is blanked - the locked one is the one in use")
+    T_Eq(IniRead(ini, "Keys", "gemini", ""), GEM, "own copies: a copy whose locked entry can't be unlocked is kept")
+    T_Eq(SK_Find("gemini")["status"], "unreadable", "own copies: and that key is still reported as unreadable, not swapped for the older copy")
+    T_Check(!T_LockedRaw().Has("openai") && IniRead(ini, "Keys", "openai", "") == O1, "own copies: a key the plain file holds is left to the plain file's import, and kept meanwhile")
+    T_Eq(r["notice"], "Locked 1 API key from " ini " to this computer and removed it from that file. If that folder was ever shared or synced, replace that key at the provider " T_Dash " see Help.",
+        "own copies: the notice counts what was taken out of settings.ini")
+    T_Check(!r["failed"], "own copies: none of that is a failure")
+
+    ; Two names for one provider in [Keys].
+    T_Reset()
+    IniWrite(K1, ini, "Keys", "anthropic")
+    IniWrite(K2, ini, "Keys", "claude")
+    IniWrite(O1, ini, "Keys", "openai")
+    r := SK_ImportOwn()
+    T_Check(r["failed"] && !T_LockedRaw().Has("claude") && IniRead(ini, "Keys", "anthropic", "") == K1 && IniRead(ini, "Keys", "claude", "") == K2,
+        "own copies: two different keys for one provider - neither locked, both kept")
+    T_Check(InStr(r["notice"], 'The file ' ini ' holds two different keys for Anthropic (written as "anthropic" and "claude"), so they have been left where they are and neither has been locked. Take out the one you do not use.'),
+        "own copies: and named")
+    T_Check(T_LockedUnlocks("openai", O1) && IniRead(ini, "Keys", "openai", "?") = "", "own copies: the other key is imported")
+    T_Same(SK_Key("anthropic"), K1, "own copies: the key Sidekick used is still read from settings.ini")
+
+    ; A save blanks the old copy, so a removed key cannot come back from it.
+    T_Reset()
+    IniWrite(K1, ini, "Keys", "anthropic")
+    T_Check(SK_KeySet("anthropic", K2), "own copies: a save")
+    T_Eq(IniRead(ini, "Keys", "anthropic", "?"), "", "own copies: blanks settings.ini's old copy")
+    IniWrite(O1, ini, "Keys", "openai")
+    T_Same(SK_Key("openai"), O1, "own copies: a key only in settings.ini is read")
+    T_Check(SK_KeySet("openai", ""), "own copies: removing it")
+    T_Eq(SK_Find("openai")["status"], "absent", "own copies: removes it there too - it does not come back")
+}
+
+; The OpenAI key the old OpenAI-only script kept in ChatGptAPI.ini.
+T_Legacy() {
+    ini := SettingsFile()
+    legacy := A_ScriptDir "\ChatGptAPI.ini"
+    T_Reset()
+    T_WriteText(legacy, "; the old script's key`r`n[ChatGptAPI]`r`nAPI_Key=" KEY_LEGACY "`r`n")
+    r := SK_ImportOwn()
+    T_Check(!r["failed"] && r["imported"] = 1 && T_LockedUnlocks("openai", KEY_LEGACY), "legacy: ChatGptAPI.ini's key is locked as the OpenAI key")
+    T_Check(!FileExist(legacy), "legacy: and the file is deleted")
+    T_Eq(r["notice"], T_M4(1, legacy), "legacy: the notice is M4, naming the file")
+    T_Same(SK_Key("openai"), KEY_LEGACY, "legacy: the key is read from the locked file")
+
+    T_Reset()
+    T_WriteLocked(Map("openai", SK_Lock(O1)))
+    T_WriteText(legacy, "[ChatGptAPI]`r`nAPI_Key=" KEY_LEGACY "`r`n")
+    r := SK_ImportOwn()
+    T_Check(T_LockedUnlocks("openai", O1) && !FileExist(legacy), "legacy: an OpenAI key already locked is not overwritten; the old file goes")
+
+    T_Reset()
+    IniWrite(O2, ini, "Keys", "openai")
+    T_WriteText(legacy, "[ChatGptAPI]`r`nAPI_Key=" KEY_LEGACY "`r`n")
+    r := SK_ImportOwn()
+    T_Check(T_LockedUnlocks("openai", O2) && !FileExist(legacy) && IniRead(ini, "Keys", "openai", "?") = "",
+        "legacy: settings.ini's OpenAI key comes first, as it always did; both copies go")
+
+    T_Reset()
+    T_WriteText(legacy, "[ChatGptAPI]`r`nAPI_Key=" KEY_LEGACY "`r`nModel=gpt-4`r`n[Window]`r`nX=10`r`n")
+    r := SK_ImportOwn()
+    T_Check(T_LockedUnlocks("openai", KEY_LEGACY) && FileExist(legacy), "legacy: a file that holds more than the key is not deleted")
+    T_Check(IniRead(legacy, "ChatGptAPI", "API_Key", "?") = "" && IniRead(legacy, "ChatGptAPI", "Model", "") = "gpt-4" && IniRead(legacy, "Window", "X", "") = "10",
+        "legacy: only its key is blanked")
+    T_Check(!InStr(T_Text(legacy), KEY_LEGACY, true), "legacy: no key text left in it")
+
+    T_Reset()
+    T_WriteLocked(Map("openai", T_LockWithEntropy(KEY_ELSE)))
+    T_WriteText(legacy, "[ChatGptAPI]`r`nAPI_Key=" KEY_LEGACY "`r`n")
+    before := T_Bytes(legacy)
+    r := SK_ImportOwn()
+    T_Check(T_SameBytes(before, T_Bytes(legacy)), "legacy: kept while the locked OpenAI key can't be unlocked")
+
+    T_Reset()
+    T_WriteText(legacy, "[ChatGptAPI]`r`nAPI_Key=`r`n")
+    r := SK_ImportOwn()
+    T_Check(!FileExist(legacy) && r["notice"] = "" && !FileExist(SK_LockedFile()), "legacy: a file with no key in it is removed without a word")
+}
+
+; Entries Sidekick does not know survive its writes.
 T_Unknown() {
     T_Reset()
     acme := "trados:custom_openai:Acme server"
     T_WriteLocked(Map(acme, SK_Lock(KEY_ACME), "workbench:custom_openai:PROJ-001", SK_Lock(KEY_WB), "deepl", SK_Lock(DL)))
-    T_WritePlain(Map("grok", "xai-test-PROJ-001", "custom_openai", "sk-test-co-PROJ-001"))
+    T_WritePlain(Map("grok", "xai-test-PROJ-001", "openai", O2))
     before := T_LockedRaw()
     T_Check(SK_KeySet("openai", O1), "unknown: a save")
     after := T_LockedRaw()
@@ -345,8 +773,9 @@ T_Unknown() {
         kept := kept && after.Has(id) && after[id] == blob
     T_Check(kept, "unknown: every entry Sidekick does not know is kept, unchanged")
     T_Check(InStr(T_Text(SK_LockedFile()), '"' acme '"', true), "unknown: ids kept as spelt")
-    plain := T_PlainRaw()
-    T_Check(plain.Has("grok") && plain.Has("custom_openai") && plain.Has("openai"), "unknown: and in the plain file")
+    T_Check(T_PlainRaw().Has("grok") && !T_PlainRaw().Has("openai"), "unknown: and in a plain file still there")
+    T_Same(SK_Key(acme), KEY_ACME, "unknown: a private id is looked up as given")
+    T_Eq(SK_Name(acme), "Acme server", "unknown: and named by its profile")
 }
 
 ; Nothing goes to a provider in place of a key that can't be read.
@@ -369,7 +798,7 @@ T_NoBlankKey() {
 
     T_WriteLocked(Map("claude", T_LockWithEntropy(K1), "deepl", T_LockWithEntropy(DL)))
     cfg := AI_Config()
-    T_Same(cfg["key"], KEY_LEGACY, "AI action: control - with no OpenAI key at all, ChatGptAPI.ini still works")
+    T_Same(cfg["key"], KEY_LEGACY, "AI action: control - with no OpenAI key at all, ChatGptAPI.ini still works until it is imported")
     T_Eq(cfg["keyproblem"], "", "AI action: control - nothing to say")
 
     active := Map()
@@ -399,15 +828,15 @@ T_NoBlankKey() {
 }
 
 ; The providers window, built but never shown: M1 under the box, nothing over
-; it, Models refuses, Save keeps the key, a pasted key replaces it.
+; it, Models refuses, Save keeps the key, a pasted key replaces it, a save
+; that fails is shown as one.
 T_Window() {
-    global SK_SyncNotice
+    global SK_ImportNotice
     T_Reset()
     elsewhere := T_LockWithEntropy(K1)
-    T_WritePlain(Map("openai", O1))
-    T_WriteLocked(Map("claude", elsewhere))
+    T_WriteLocked(Map("claude", elsewhere, "openai", SK_Lock(O1)))
     IniWrite(KEY_OLD, SettingsFile(), "Keys", "anthropic")
-    SK_SyncNotice := T_M6(SK_LockedFile() ".damaged-20261101-120000.json")
+    SK_ImportNotice := T_M4(2, SK_File())
     AI_ProvidersReload()
 
     PR_Build()
@@ -424,26 +853,55 @@ T_Window() {
     T_Eq(PR_CannotAsk("anthropic"), T_M1("Anthropic"), "window: Models asks nothing, and says why")
     shown := false
     for hwnd, ctl in PR_Gui
-        shown := shown || (ctl.Type = "Text" && ctl.Text == SK_SyncNotice)
-    T_Check(shown, "window: the start-up notice (M6) is shown")
+        shown := shown || (ctl.Type = "Text" && ctl.Text == SK_ImportNotice)
+    T_Check(shown, "window: the start-up import's notice (M4) is shown")
 
     PR_Save()
-    T_Check(InStr(PR_Status.Value, "Saved."), "window: Save")
+    T_Check(InStr(PR_Status.Value, "Saved. ", true) = 1, "window: Save")
     T_Check(T_LockedRaw()["claude"] == elsewhere, "window: Save with the box empty keeps the locked entry")
     T_Eq(IniRead(SettingsFile(), "Keys", "anthropic", ""), KEY_OLD, "window: and leaves settings.ini's copy alone")
-    T_Check(!T_PlainRaw().Has("claude"), "window: and writes no empty key to the plain file")
     T_Check(T_LockedUnlocks("openai", O1), "window: the keys that read are saved as before")
+    T_Check(!FileExist(SK_File()), "window: no plain api-keys.json is created")
 
     row["masked"].Value := K2
+    PR_Rows["deepl"]["masked"].Value := DL
     PR_Save()
-    T_Check(T_PlainHas("claude", K2) && T_LockedUnlocks("claude", K2), "window: a pasted key replaces it, in both files")
+    T_Check(T_LockedUnlocks("claude", K2) && T_LockedUnlocks("deepl", DL), "window: pasted keys are locked")
     T_Check(!row["noteCtl"].Visible && row["note"] = "", "window: and the note goes")
+    T_Eq(IniRead(SettingsFile(), "Keys", "anthropic", "?") IniRead(SettingsFile(), "Keys", "deepl", ""), "", "window: Save writes no key to settings.ini, and blanks the old copy")
+    for k in [K2, DL, O1]
+        T_Check(!InStr(T_Text(SettingsFile()), k, true), "window: no key text in settings.ini after Save")
+    T_Check(!FileExist(SK_File()), "window: still no plain api-keys.json")
+
+    ; A save that cannot be written: the locked file is held, as another
+    ; program might hold it. Each key waits a second for it.
+    PR_Rows["gemini"]["masked"].Value := GEM
+    before := T_Bytes(SK_LockedFile())
+    hold := FileOpen(SK_LockedFile(), "r -rwd")
+    try
+        PR_Save()
+    finally
+        hold.Close()
+    T_Check(InStr(PR_Status.Value, "The " PR_Rows["gemini"]["on"].Text " key was not saved: it could not be locked to this computer, so nothing about it has changed. Try again in a moment. Everything else is saved. ") = 1,
+        "window: a save that fails is shown as a failed save, naming the one key that was changed and no other", PR_Status.Value)
+    T_Check(T_SameBytes(before, T_Bytes(SK_LockedFile())) && !FileExist(SK_File()) && IniRead(SettingsFile(), "Keys", "gemini", "") = "",
+        "window: and nothing was written anywhere - not the locked file, not a plain file, not settings.ini")
+    T_Same(SK_Key("anthropic"), K2, "window: the keys that worked still work")
+    PR_Save()
+    T_Check(InStr(PR_Status.Value, "Saved. ", true) = 1 && T_LockedUnlocks("gemini", GEM), "window: Save again, once the file is free, saves it")
     PR_Close()
-    SK_SyncNotice := ""
+    SK_ImportNotice := ""
+
+    ; With nothing wrong, the status line says where keys are kept.
+    IniWrite("anthropic", SettingsFile(), "AI", "Provider")
+    PR_Build()
+    T_Check(InStr(PR_Status.Value, "Keys are saved on this computer only, locked to your Windows sign-in."), "window: the line saying where keys are kept (M3)", PR_Status.Value)
+    PR_Close()
 }
 
 ; Temporary files left by a killed write are swept once old; a fresh one is
-; somebody's write in progress and stays.
+; somebody's write in progress and stays. Beside the plain file too, where a
+; product not yet updated leaves them: they hold plain keys.
 T_Sweep() {
     T_Reset()
     SK_KeySet("anthropic", K1)
@@ -457,10 +915,15 @@ T_Sweep() {
     T_Check(FileExist(fresh), "sweep: a fresh one is left alone")
     T_Check(T_LockedUnlocks("claude", K1), "sweep: the real file is intact")
     FileDelete(fresh)
+
+    stale := SK_File() ".0123456789abcdef0123456789abcdef.tmp"
+    FileAppend('{"claude": "' K2 '"}', stale)
+    FileSetTime(DateAdd(A_Now, -10, "Minutes"), stale, "M")
+    SK_ImportPlain()
+    T_Check(!FileExist(stale), "sweep: the import removes an abandoned temporary file beside the plain file, which held a plain key")
 }
 
-; What it costs, for the hand-off: one lookup, one sync, at today's size and
-; at 100 times it.
+; What it costs, for the hand-off: at today's size and at 100 times it.
 T_Timing() {
     for n in [15, 1500] {
         T_Reset()
@@ -476,13 +939,20 @@ T_Timing() {
         Loop runs
             SK_Key("anthropic")
         perLookup := (T_Clock() - t) / runs
-        T_WritePlain(plain)
-        SK_SyncLocked()                     ; settles anything left over
         t := T_Clock()
-        r := SK_SyncLocked()
-        perSync := T_Clock() - t
-        T_Check(r["locked"] = 0 && !r["failed"], "timing: a sync of " n " keys with nothing to change writes nothing")
-        T_Info(Format("{} entries: a lookup from the locked file {:.1f} ms; a start-up sync with nothing to change {:.0f} ms", n, perLookup, perSync))
+        Loop runs
+            SK_ImportKeys()
+        perStart := (T_Clock() - t) / runs
+        FileDelete(SK_LockedFile())
+        T_WritePlain(plain)
+        t := T_Clock()
+        r := SK_ImportPlain()
+        perImport := T_Clock() - t
+        T_Check(r["imported"] = n && !r["failed"] && !FileExist(SK_File()), "timing: an import of " n " keys locks them all and removes the file")
+        t := T_Clock()
+        SK_KeySet("anthropic", K1)
+        perSave := T_Clock() - t
+        T_Info(Format("{} entries: a lookup {:.2f} ms; a start with nothing to import {:.2f} ms; an import of all of them {:.0f} ms; a save {:.1f} ms", n, perLookup, perStart, perImport, perSave))
     }
     t := T_Clock(), blob := SK_Lock(K1)
     Loop 200
@@ -495,12 +965,11 @@ T_Timing() {
 ; Phases run between Plugin Core steps (the runner does those).
 ; ---------------------------------------------------------------------------
 
-; Sidekick locks; core then reads them with the plain file gone.
+; Sidekick locks; core then reads them.
 T_CrossLock() {
     T_Reset()
-    T_Check(SK_KeySet("anthropic", K1) && SK_KeySet("openai", UNI) && SK_KeySet("deepl", DL) && SK_KeySet("google", GT),
-        "cross: Sidekick saves four keys, one not plain ASCII")
-    FileDelete(SK_File())
+    T_Check(SK_KeySet("anthropic", K1) && SK_KeySet("openai", UNI) && SK_KeySet("deepl", DL) && SK_KeySet("google", GT) && SK_KeySet("custom", KEY_CU),
+        "cross: Sidekick saves five keys, one not plain ASCII, one for its custom endpoint")
 }
 
 ; Core has locked gemini and a Trados profile key; Sidekick reads them, and its
@@ -510,11 +979,12 @@ T_CrossRead() {
     T_Same(SK_Key("gemini"), GEM, "cross: Sidekick reads a key core locked")
     T_Same(SK_Key("anthropic"), K1, "cross: and its own, after core rewrote the file")
     T_Same(SK_Key("openai"), UNI, "cross: the key that is not plain ASCII too")
+    T_Same(SK_Key("custom"), KEY_CU, "cross: and its custom endpoint's key, which core keeps as custom_openai")
     T_Check(T_LockedUnlocks(acme, KEY_ACME), "cross: and core's Trados profile key, under its private id")
     before := T_LockedRaw()[acme]
     T_Check(SK_KeySet("mistral", MI), "cross: Sidekick saves another")
     T_Check(T_LockedRaw()[acme] == before, "cross: core's private entry survives Sidekick's rewrite")
-    FileDelete(SK_File())
+    T_Check(!FileExist(SK_File()), "cross: neither product has made a plain file")
 }
 
 ; Re-renders the locked file core wrote, for the runner to compare byte for
@@ -552,79 +1022,202 @@ T_Messages() {
         out .= "damaged`t" SK_Id(id) "`tM1`t" SK_Note(found, id) "`n"
         out .= "damaged`t" SK_Id(id) "`tM2`t" SK_Problem(found, id) "`n"
     }
-    FileAppend(out, T_Root "\sidekick-messages.txt", "UTF-8-RAW")
-    T_Check(StrSplit(Trim(out, "`n"), "`n").Length = 24, "messages: 24 sentences written for comparison")
     T_Reset()
+    for id in ids
+        out .= "none`t" SK_Id(id) "`tM2`t" SK_NoKey(id) "`n"
+    FileAppend(out, T_Root "\sidekick-messages.txt", "UTF-8-RAW")
+    T_Check(StrSplit(Trim(out, "`n"), "`n").Length = 30, "messages: 30 sentences written for comparison")
+}
+
+; The runner has put a plain file (and perhaps a locked one) in place, the
+; same ones it gave core. Sidekick imports and writes down what it said and
+; what the locked file then unlocks to, for the runner to compare.
+T_Notices() {
+    r := SK_ImportPlain()
+    out := "notice`t" r["notice"] "`nfailed`t" r["failed"] "`nimported`t" r["imported"] "`nplain`t" (FileExist(SK_File()) ? 1 : 0) "`n"
+    FileAppend(out, T_Root "\sidekick-notice.txt", "UTF-8-RAW")
+    T_Check(true, "notices: an import, written down for comparison")
+}
+
+; The runner has put a plain file in place; Sidekick saves beside it, as core
+; did beside the same file, for the runner to compare what is left.
+T_PlainRender() {
+    T_Check(SK_KeySet("anthropic", K2), "plain file: Sidekick saves beside it")
 }
 
 T_HeldSetup() {
     T_Reset()
-    T_Check(SK_KeySet("anthropic", K1), "held: set-up - a key locked, the plain file then removed")
-    FileDelete(SK_File())
+    T_Check(SK_KeySet("openai", O1), "held: set-up - one key locked")
+    T_WritePlain(Map("claude", K1, "deepl", DL))
+    IniWrite(GEM, SettingsFile(), "Keys", "gemini")
 }
 
-; The runner holds the locked file the whole time.
+; The runner holds the locked file the whole time: nothing can be locked.
 T_HeldLocked() {
     path := SK_LockedFile()
+    plainBefore := T_Bytes(SK_File())
+
     t := A_TickCount
-    found := SK_Find("anthropic")
+    r := SK_ImportPlain()
     waited := A_TickCount - t
-    T_Eq(found["status"] "/" found["why"], "unreadable/unavailable", "held: a held locked file is unreadable, not absent")
-    T_Check(waited >= 900, "held: after waiting out a writer for about a second (" waited " ms)")
-    T_Eq(SK_Problem(found, "anthropic"), "Can't use your Anthropic key " Chr(0x2013) " the file holding your locked API keys could not be opened: "
-        . path ". Try again in a moment.", "held: M2 says so")
-    T_Eq(SK_Note(found, "anthropic"), "Your Anthropic key can't be read just now " Chr(0x2013) " the file holding your locked API keys could not be opened: "
-        . path ".", "held: M1 says so")
-    T_Check(SK_KeySet("openai", O1), "held: a save still counts - the plain file decides")
-    T_Check(InStr(T_LogText(), "openai key is saved in api-keys.json but not yet locked"), "held: and the gap is logged")
-    T_Same(SK_Key("openai"), O1, "held: the saved key reads")
-    T_Check(!SK_KeySet("anthropic", ""), "held: a removal does not count - the locked key would still be read")
+    T_Check(r["failed"] && r["imported"] = 0, "locked file can't be written: the import reports it")
+    T_Eq(r["notice"], T_M5(SK_File(), "the locked key file could not be written"), "locked file can't be written: M5")
+    T_Check(waited >= 900, "locked file can't be written: after waiting out a writer for about a second (" waited " ms)")
+    T_Check(T_SameBytes(plainBefore, T_Bytes(SK_File())), "locked file can't be written: the plain file stays, byte for byte")
+    T_Same(SK_Key("anthropic"), K1, "locked file can't be written: its key is still read from it")
+    T_Same(SK_Key("deepl"), DL, "locked file can't be written: every one of them")
+
+    found := SK_Find("openai")
+    T_Eq(found["status"] "/" found["why"], "unreadable/unavailable", "locked file can't be written: a key only it holds is unreadable just now, not absent")
+    T_Eq(SK_Problem(found, "openai"), "Can't use your OpenAI key " T_Dash " the file holding your locked API keys could not be opened: "
+        . path ". Try again in a moment.", "locked file can't be written: M2 says so")
+    T_Eq(SK_Note(found, "openai"), "Your OpenAI key can't be read just now " T_Dash " the file holding your locked API keys could not be opened: "
+        . path ".", "locked file can't be written: M1 says so")
+
+    T_Check(!SK_KeySet("anthropic", K2), "locked file can't be written: a save is reported as failed")
+    T_Check(T_SameBytes(plainBefore, T_Bytes(SK_File())), "locked file can't be written: and has taken nothing out of the plain file")
+    T_Same(SK_Key("anthropic"), K1, "locked file can't be written: the key that worked still works")
+    T_Check(!SK_KeySet("mistral", MI), "locked file can't be written: a new key is not saved either")
+    T_Check(!SK_KeySet("deepl", ""), "locked file can't be written: nor is a removal")
+    T_Same(SK_Key("deepl"), DL, "locked file can't be written: the key that was to go is still there, as reported")
+
+    r := SK_ImportOwn()
+    T_Check(r["failed"], "locked file can't be written: Sidekick's own copies are not imported")
+    T_Eq(IniRead(SettingsFile(), "Keys", "gemini", ""), GEM, "locked file can't be written: settings.ini keeps its key")
+    T_Same(SK_Key("gemini"), GEM, "locked file can't be written: and it is still read from there")
+    T_Eq(T_Count(T_Dir(SK_File()) "\*"), 1, "locked file can't be written: nothing new in the data folder")
 }
 
 T_AfterHeld() {
-    r := SK_SyncLocked()
-    T_Eq(r["locked"], 1, "held: the next start's sync catches up")
-    T_Check(T_LockedUnlocks("openai", O1), "held: the key saved meanwhile is locked now")
-    T_Same(SK_Key("anthropic"), K1, "held: the key whose removal failed is still there, as reported")
+    said := SK_ImportKeys()
+    T_Eq(said, T_M4(2, SK_File()) " " T_OwnNotice(1), "locked file can't be written: the next start finishes both imports")
+    T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("deepl", DL) && T_LockedUnlocks("gemini", GEM) && T_LockedUnlocks("openai", O1), "locked file can't be written: every key is locked now")
+    T_Check(!FileExist(SK_File()) && IniRead(SettingsFile(), "Keys", "gemini", "?") = "", "locked file can't be written: and the plain copies are gone")
+    T_WritePlain(Map("mistral", MI))
 }
 
 ; The runner holds the plain file the whole time.
 T_HeldPlain() {
     before := T_Bytes(SK_LockedFile())
-    T_Check(!SK_KeySet("gemini", GEM), "held plain: the save does not take")
-    T_Check(T_SameBytes(before, T_Bytes(SK_LockedFile())), "held plain: and the locked file is not touched")
-    r := SK_SyncLocked()
-    T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_LockedFile())), "held plain: the sync reports it and changes nothing")
+    r := SK_ImportPlain()
+    T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_LockedFile())), "plain file in use: the import reports it and changes nothing")
+    T_Eq(r["notice"], T_M5(SK_File(), "the file could not be opened: The process cannot access the file because it is being used by another process"), "plain file in use: M5, with Windows' reason")
+    T_Same(SK_Key("anthropic"), K1, "plain file in use: a key the locked file holds is read all the same")
+    found := SK_Find("mistral")
+    T_Eq(found["status"] "/" found["why"], "unreadable/plain", "plain file in use: a key it may hold is unreadable just now, not absent")
+    T_Eq(SK_Problem(found, "mistral"), "Can't use your Mistral key " T_Dash " the API key file " SK_File()
+        . " could not be read (another program has it open, or you have no permission to read it). Try again in a moment.", "plain file in use: M2 names the file")
+    T_Eq(SK_Note(found, "mistral"), "Your Mistral key can't be read just now " T_Dash " the API key file " SK_File()
+        . " could not be read (another program has it open, or you have no permission to read it).", "plain file in use: M1 names the file")
+    T_Check(!SK_KeySet("mistral", "mistral-test-Other-PROJ-001"), "plain file in use: a save that cannot see what the file holds is refused")
+    T_Check(T_SameBytes(before, T_Bytes(SK_LockedFile())), "plain file in use: and locks nothing")
 }
 
-; 40 saves while Plugin Core saves 40 others, started together.
-T_Race() {
-    FileAppend("ready", T_Root "\race.ready")
+; The locked file can be written but not read back: the runner has taken away
+; the right to read files in its folder.
+T_AclSetup() {
+    T_Reset()
+    T_WritePlain(Map("claude", K1))
+    T_Check(FileExist(SK_File()) != "", "read-back fails: set-up - a plain file with one key")
+}
+
+T_Acl() {
+    plainBefore := T_Bytes(SK_File())
+    r := SK_ImportPlain()
+    T_Check(FileExist(SK_LockedFile()) != "", "read-back fails: the locked file was written")
+    T_Check(r["failed"] && r["imported"] = 0, "read-back fails: the import does not take the write's word for it")
+    T_Eq(r["notice"], T_M5(SK_File(), "the locked key file could not be read back"), "read-back fails: M5, saying so")
+    T_Check(T_SameBytes(plainBefore, T_Bytes(SK_File())), "read-back fails: the plain file is left, byte for byte")
+    T_Same(SK_Key("anthropic"), K1, "read-back fails: and its key is still read from it")
+    IniWrite(GEM, SettingsFile(), "Keys", "gemini")
+    r := SK_ImportOwn()
+    T_Eq(IniRead(SettingsFile(), "Keys", "gemini", ""), GEM, "read-back fails: settings.ini's key is not blanked either")
+    T_Same(SK_Key("gemini"), GEM, "read-back fails: and is still read")
+}
+
+T_AfterAcl() {
+    r := SK_ImportPlain()
+    T_Check(!r["failed"] && !FileExist(SK_File()) && T_LockedUnlocks("claude", K1), "read-back fails: once the file can be read, the next start finishes")
+    SK_ImportOwn()
+    T_Check(T_LockedUnlocks("gemini", GEM) && IniRead(SettingsFile(), "Keys", "gemini", "?") = "", "read-back fails: settings.ini's key too")
+}
+
+; A sync tool delivers a new api-keys.json while the first is being imported.
+; The runner holds the locked file so that this import waits in the middle,
+; with the plain file held; T_ArriveDeliver then renames a new file over the
+; plain file's name.
+T_ArriveImport() {
+    r := SK_ImportPlain()
+    T_Check(!r["failed"] && r["imported"] = 1, "delivered meanwhile: the import of the first file succeeds")
+    T_Eq(r["notice"], T_M4(1, SK_File()), "delivered meanwhile: M4 for the file that was read")
+    T_Check(T_LockedUnlocks("claude", K1), "delivered meanwhile: its key is locked")
+    T_Check(FileExist(SK_File()) != "" && T_PlainHas("claude", K2) && T_PlainHas("openai", O1), "delivered meanwhile: the file that arrived is still there, whole - it was never read, so it was not deleted")
+    T_Check(InStr(T_LogText(), "Another api-keys.json arrived while the previous one was being locked; it is locked at the next start."), "delivered meanwhile: noted in the log")
+}
+
+T_ArriveDeliver() {
+    temp := T_Dir(SK_File()) "\..\delivered.json"
+    T_WriteText(temp, Jxon_Dump(Map("claude", K2, "openai", O1), 2))
     t := A_TickCount
-    while !FileExist(T_Root "\race.go") && A_TickCount - t < 10000
+    while !FileExist(T_Root "\arrive.go") && A_TickCount - t < 15000
         Sleep(5)
-    ok := 0
-    Loop 40
-        ok += SK_KeySet("race-sk-" A_Index, "sk-race-" A_Index "-PROJ-001")
-    T_Eq(ok, 40, "race: every one of Sidekick's 40 saves reports success")
+    err := SK_RenameReplacing(temp, SK_File())
+    FileAppend(err, T_Root "\arrive.done")
+    T_Check(err = 0, "delivered meanwhile: a new file renamed over the plain file's name while it is held (Windows error " err ")")
 }
 
-; Saves for ever; the runner kills it part-way, again and again.
+T_AfterArrive() {
+    r := SK_ImportPlain()
+    T_Eq(r["notice"], T_M4(2, SK_File()) " It replaced the Anthropic key saved on this computer with the one from the file.", "delivered meanwhile: the next start locks the file that arrived")
+    T_Check(T_LockedUnlocks("claude", K2) && T_LockedUnlocks("openai", O1) && !FileExist(SK_File()), "delivered meanwhile: and removes it")
+}
+
+; Several products start at the same moment and all try the import, while
+; saving keys of their own.
+T_Race() {
+    FileAppend("ready", T_Root "\race.ready" T_Tag)
+    t := A_TickCount
+    while !FileExist(T_Root "\race.go") && A_TickCount - t < 15000
+        Sleep(1)
+    said := SK_ImportKeys()
+    ok := 0
+    Loop 15
+        ok += SK_KeySet("race-sk" T_Tag "-" A_Index, "sk-race" T_Tag "-" A_Index "-PROJ-001")
+    T_Eq(ok, 15, "race: every one of this Sidekick's 15 saves reports success")
+    T_Check(!InStr(said, "could not"), "race: its import reports no failure (" said ")")
+}
+
+; Imports and saves for ever; the runner kills it part-way, again and again.
+; "Another product" delivers each plain file in one step, from outside the
+; data folder's settings, so a kill never leaves one half-written by the test
+; itself.
 T_KillLoop() {
     FileAppend("ready", T_Root "\kill.ready")
-    Loop
-        SK_KeySet("anthropic", "sk-ant-test-Kill-" Mod(A_Index, 1000) "-PROJ-001")
+    temp := T_Root "\kill-deliver.json"
+    Loop {
+        n := Mod(A_Index, 1000)
+        T_WriteText(temp, '{"claude": "sk-ant-test-Kill-' n '-PROJ-001", "openai": "sk-test-KillO-' n '-PROJ-001"}')
+        SK_RenameReplacing(temp, SK_File())
+        SK_KeySet("openai", "sk-test-KillS-" n "-PROJ-001")
+        SK_ImportKeys()
+    }
 }
 
 ; ---------------------------------------------------------------------------
 ; Helpers
 ; ---------------------------------------------------------------------------
 
-T_M1(name) => "Your " name " key can't be read on this computer " Chr(0x2013) " it was saved under another Windows sign-in, "
+T_M1(name) => "Your " name " key can't be read on this computer " T_Dash " it was saved under another Windows sign-in, "
             . "or your Windows password was reset. Paste the key in again; nothing else is affected."
-T_M2(name) => "Can't use your " name " key " Chr(0x2013) " it can't be read on this computer (saved under another Windows sign-in, "
+T_M2(name) => "Can't use your " name " key " T_Dash " it can't be read on this computer (saved under another Windows sign-in, "
             . "or your Windows password was reset). Paste it in again in Settings " Chr(0x2192) " AI providers."
+T_M4(n, path) => "Locked " n " API key" (n = 1 ? "" : "s") " from " path " to this computer and removed the file. "
+            . "If that folder was ever shared or synced, replace " (n = 1 ? "that key" : "those keys") " at the provider " T_Dash " see Help."
+T_M5(path, why) => "Your API keys in " path " could not be locked to this computer (" why
+            . "). They are still being used from that file, which has been left where it is."
 T_M6(path) => "The file holding your locked API keys was damaged and has been set aside as " path ". Please paste your keys in again."
+T_OwnNotice(n) => "Locked " n " API key" (n = 1 ? "" : "s") " from " SettingsFile() " to this computer and removed " (n = 1 ? "it" : "them") " from that file. "
+            . "If that folder was ever shared or synced, replace " (n = 1 ? "that key" : "those keys") " at the provider " T_Dash " see Help."
 
 T_Engine(id) {
     for e in QT_Engines()
@@ -636,22 +1229,33 @@ T_Engine(id) {
 ; files and set-aside copies are moved to scan\, where the runner checks that
 ; no key text is in any of them.
 T_Reset() {
-    global SK_SyncNotice, SK_Debug
+    global SK_ImportNotice, SK_Debug
     static n := 0
-    SK_SyncNotice := ""
-    Loop Files, T_Dir(SK_File()) "\api-keys*"
+    SK_ImportNotice := ""
+    Loop Files, T_Dir(SK_File()) "\*" {
+        try FileSetAttrib("-R", A_LoopFileFullPath)
         FileDelete(A_LoopFileFullPath)
+    }
     DirCreate(T_Root "\scan")
     Loop Files, T_Dir(SK_LockedFile()) "\api-keys*"
-        FileMove(A_LoopFileFullPath, T_Root "\scan\" T_Phase "-" (A_PtrSize * 8) "-" (++n) "-" A_LoopFileName)
+        FileMove(A_LoopFileFullPath, T_Root "\scan\" T_Phase T_Tag "-" (A_PtrSize * 8) "-" (++n) "-" A_LoopFileName)
     try FileDelete(SettingsFile())
+    try FileDelete(A_ScriptDir "\ChatGptAPI.ini")
     IniWrite("1", SettingsFile(), "Sidekick", "Debug")
     SK_Debug := 1
 }
 
+; A virus scanner may have the file open for a moment after the last line.
 T_Line(s) {
     global T_Results
-    FileAppend(s "`n", T_Results, "UTF-8")
+    Loop 100 {
+        try {
+            FileAppend(s "`n", T_Results, "UTF-8")
+            return
+        }
+        Sleep(20)
+    }
+    ExitApp(4)
 }
 
 T_Check(cond, name, detail := "") {
@@ -714,11 +1318,15 @@ T_WriteText(path, text) {
 T_WritePlain(m) => T_WriteText(SK_File(), Jxon_Dump(m, 2))
 T_WriteLocked(m) => T_WriteText(SK_LockedFile(), SK_RenderLocked(m))
 
+; The plain file as it stands, ids as spelt but looked up without case.
 T_PlainRaw() {
+    out := SK_NewMap()
     text := T_Text(SK_File())
-    try return Jxon_Load(&text)
-    catch
-        return Map()
+    try {
+        for id, value in Jxon_Load(&text)
+            out[id] := value
+    }
+    return out
 }
 
 T_PlainHas(id, key) {

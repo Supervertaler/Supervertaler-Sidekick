@@ -127,11 +127,13 @@ RegisterBuiltInActions()
 ; silently ignored.
 EX_EnsureFresh()
 
-; Lock the keys in the shared key file to this Windows account, in the locked
-; key file every Supervertaler product reads (step 1; see lib\sharedkeys.ahk).
-; A few milliseconds; up to about two seconds if another product is writing
-; one of the two files at that moment.
-SK_SyncLocked()
+; API keys live in the locked key file every Supervertaler product reads,
+; locked to this Windows account. Any still lying about in plain text - the
+; shared api-keys.json in the data folder, settings.ini [Keys], an old
+; ChatGptAPI.ini - are locked now and then removed (step 2; see
+; lib\sharedkeys.ahk). Well under a millisecond when there are none; up to
+; about two seconds if another product holds one of the files at that moment.
+SK_ImportKeys()
 
 global SidekickData := LoadMenuData()
 global MenuPopup     := BuildMenuFromData(AB_WithHelp(PK_WithPacks(SidekickData["menu"])))
