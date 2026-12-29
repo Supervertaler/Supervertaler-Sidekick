@@ -112,6 +112,7 @@ T_Unit() {
     T_Unknown()
     T_NoBlankKey()
     T_Window()
+    T_NoticeFits()
     T_Sweep()
     T_Timing()
 }
@@ -268,7 +269,7 @@ T_Damaged() {
     if (asides.Length = 1) {
         T_Check(RegExMatch(asides[1], "\\api-keys\.locked\.damaged-\d{8}-\d{6}\.json$"), "damaged: as api-keys.locked.damaged-<stamp>.json")
         T_Check(T_SameBytes(damaged, T_Bytes(asides[1])), "damaged: byte for byte")
-        T_Eq(r["notice"], T_M4(2, SK_File()) " " T_M6(asides[1]), "damaged: the notice is M4, then M6 naming the copy")
+        T_Eq(r["notice"], T_A(2) " " T_M6(asides[1]), "damaged: the notice that keys were moved, then M6 naming the copy")
     }
     T_Check(r["imported"] = 2 && !r["failed"] && !FileExist(SK_File()), "damaged: both plain keys locked afresh, the plain file removed")
     T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("openai", O1), "damaged: the new file holds them")
@@ -387,9 +388,7 @@ T_StateTable() {
             if (plainIs = "absent") {
                 ok := !r["failed"] && r["notice"] = "" && r["imported"] = 0
             } else if (plainKey != "") {
-                want := T_M4(1, SK_File())
-                if (lockedKey != "" && !(lockedKey == plainKey))
-                    want .= " It replaced the Anthropic key saved on this computer with the one from the file."
+                want := T_A(1, (lockedKey != "" && !(lockedKey == plainKey)) ? " It replaced the Anthropic key saved on this computer with the one from the file." : "")
                 if (lockedIs = "damaged")
                     want .= " " T_M6(T_Asides().Length ? T_Asides()[1] : "?")
                 ok := !r["failed"] && r["imported"] = 1 && r["notice"] == want
@@ -398,7 +397,7 @@ T_StateTable() {
                 ok := !r["failed"] && r["notice"] = "" && !FileExist(SK_File())
             } else {
                 ok := r["failed"] && T_SameBytes(plainBytes, T_Bytes(SK_File()))
-                   && r["notice"] == "The file " SK_File() " is not a valid API key file, so it has been left where it is. Correct it, or delete it if you no longer need it."
+                   && r["notice"] == T_C(0, SK_File())
             }
             wrong += T_Row(ok, where "the import (" r["notice"] ")")
 
@@ -430,28 +429,31 @@ T_ImportNotices() {
     T_Reset()
     T_WritePlain(Map("_comment", "x", "claude", K1, "openai", O1, "deepl", DL, "google", GT, "blank", "  ", "nothing", ""))
     r := SK_ImportPlain()
-    T_Eq(r["notice"], "Locked 4 API keys from " SK_File() " to this computer and removed the file. If that folder was ever shared or synced, replace those keys at the provider " T_Dash " see Help.",
-        "import: M4 for four keys - the comment and the blanks are not keys")
+    T_Eq(r["notice"], T_A(4),
+        "import: four keys moved - the comment and the blanks are not keys")
     T_Check(r["imported"] = 4 && !r["failed"] && !FileExist(SK_File()), "import: four locked, the plain file deleted")
     T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("openai", O1) && T_LockedUnlocks("deepl", DL) && T_LockedUnlocks("google", GT), "import: each one unlocks to its key")
-    T_Check(InStr(T_LogText(), "Locked 4 API keys from "), "import: logged")
+    T_Check(InStr(T_LogText(), T_A(4) " [file: " SK_File() "; keys moved: 4]"), "import: logged, with the file and the count the notice leaves out")
+    T_Check(!InStr(r["notice"], SK_File()) && !InStr(r["notice"], "http") && !InStr(r["notice"], "see Help"), "import: no path, no address and no 'see Help' in the notice that keys were moved")
+    T_Eq(r["heading"], "New: your API keys are now stored more safely.", "import: the heading on its own, for a bold line")
+    T_Check(r["paragraphs"].Length = 2 && r["paragraphs"][2] == T_Advice(false) && r["link"], "import: two paragraphs - what happened, then the advice - and the Help link")
     T_Eq(T_Count(T_Dir(SK_File()) "\*"), 0, "import: nothing is left in the data folder's settings")
 
     T_WritePlain(Map("openai", O2))
-    T_Eq(SK_ImportPlain()["notice"], "Locked 1 API key from " SK_File() " to this computer and removed the file. If that folder was ever shared or synced, replace that key at the provider " T_Dash " see Help."
-        . " It replaced the OpenAI key saved on this computer with the one from the file.", "import: M4 for one key, and the saved key it replaced")
+    T_Eq(SK_ImportPlain()["notice"], T_A(1, " It replaced the OpenAI key saved on this computer with the one from the file."), "import: one key, singular throughout, and the saved key it replaced")
+
     T_Check(T_LockedUnlocks("openai", O2) && T_LockedUnlocks("claude", K1), "import: the file's key won, the others stay")
 
     T_WritePlain(Map("openai", O2))
-    T_Eq(SK_ImportPlain()["notice"], T_M4(1, SK_File()), "import: the same key again is not a replacement")
+    T_Eq(SK_ImportPlain()["notice"], T_A(1), "import: the same key again is not a replacement")
 
     T_WritePlain(Map("openai", O1, "anthropic", K2, "gemini", GEM))
-    T_Eq(SK_ImportPlain()["notice"], T_M4(3, SK_File()) " It replaced the Anthropic and OpenAI keys saved on this computer with the ones from the file.",
+    T_Eq(SK_ImportPlain()["notice"], T_A(3, " It replaced the Anthropic and OpenAI keys saved on this computer with the ones from the file."),
         "import: each replaced provider is named, not the new one")
 
     T_WriteLocked(Map("claude", T_LockWithEntropy(KEY_ELSE)))
     T_WritePlain(Map("claude", K1))
-    T_Eq(SK_ImportPlain()["notice"], T_M4(1, SK_File()), "import: an entry this account could not unlock was no key the user had here")
+    T_Eq(SK_ImportPlain()["notice"], T_A(1), "import: an entry this account could not unlock was no key the user had here")
     T_Check(T_LockedUnlocks("claude", K1), "import: it is replaced all the same")
 
     for text in ["", "  `r`n", "{}", '{"_comment": "nothing here"}', '{"claude": "", "openai": null}'] {
@@ -473,8 +475,9 @@ T_ImportNotices() {
     IniWrite(K1, SettingsFile(), "Keys", "anthropic")
     IniWrite(GEM, SettingsFile(), "Keys", "gemini")
     said := SK_ImportKeys()
-    T_Eq(said, T_M4(1, SK_File()) " " T_OwnNotice(2), "start-up: the plain file, then Sidekick's own copies, in one notice")
-    T_Eq(SK_ImportNotice, said, "start-up: kept for the providers window")
+    T_Eq(said, T_A(2, "", "both"), "start-up: the plain file and Sidekick's own copies in ONE notice, with one count - the key that was in both is one key")
+    T_Check(SK_ImportNotice["notice"] == said && SK_ImportNotice["link"] && !SK_ImportNotice["failed"] && SK_ImportNotice["paragraphs"].Length = 2,
+        "start-up: kept in parts for the providers window")
     T_Eq(SK_ImportKeys(), "", "start-up: and the next start has nothing to say")
 }
 
@@ -487,7 +490,7 @@ T_Invalid() {
     T_Same(SK_Key("anthropic"), K1, "invalid file: a key in a file cut short is still read")
     r := SK_ImportPlain()
     T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_File())), "invalid file: cut short - left byte for byte, and reported")
-    T_Eq(r["notice"], "The file " SK_File() " is not a valid API key file, so it has been left where it is. The 2 API keys found in it are locked to this computer; check the file, then delete it.",
+    T_Eq(r["notice"], T_C(2, SK_File()),
         "invalid file: the notice says what was done with it")
     T_Check(r["imported"] = 2 && T_LockedUnlocks("claude", K1) && T_LockedUnlocks("openai", O1) && !T_LockedRaw().Has("deepl"),
         "invalid file: the keys that can be made out are locked, since that only adds")
@@ -504,7 +507,7 @@ T_Invalid() {
         before := T_Bytes(SK_File())
         r := SK_ImportPlain()
         T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_File())) && T_LockedUnlocks("claude", K2)
-            && r["notice"] == "The file " SK_File() " is not a valid API key file, so it has been left where it is. The 1 API key found in it is locked to this computer; check the file, then delete it.",
+            && r["notice"] == T_C(1, SK_File()) && r["link"],
             "invalid file: " what " - kept, its one key locked, reported")
     }
     for what, text in Map("not JSON at all", "these are my keys", "a list", '["a", "b"]', "zero bytes of zeros", Chr(1) Chr(1) Chr(1)) {
@@ -515,7 +518,7 @@ T_Invalid() {
         before := T_Bytes(SK_File())
         r := SK_ImportPlain()
         T_Check(r["failed"] && r["imported"] = 0 && T_SameBytes(before, T_Bytes(SK_File())) && T_SameBytes(lockedBefore, T_Bytes(SK_LockedFile()))
-            && r["notice"] == "The file " SK_File() " is not a valid API key file, so it has been left where it is. Correct it, or delete it if you no longer need it.",
+            && r["notice"] == T_C(0, SK_File()) && !r["link"] && r["paragraphs"].Length = 1,
             "invalid file: " what " - kept, nothing locked, the locked file untouched")
     }
 }
@@ -529,7 +532,7 @@ T_TwoSpellings() {
     before := T_Bytes(SK_File())
     r := SK_ImportPlain()
     T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_File())), "two spellings: the file is kept, byte for byte, and reported")
-    T_Eq(r["notice"], 'The file ' SK_File() ' holds two different keys for Anthropic (written as "anthropic" and "claude"), so it has been left where it is and neither has been locked. Take out the one you do not use. The other 1 API key in it is locked to this computer.',
+    T_Eq(r["notice"], T_D(1, SK_File(), 'Anthropic (written as "anthropic" and "claude")'),
         "two spellings: named, with what to do")
     T_Check(T_LockedUnlocks("claude", KEY_OLD), "two spellings: neither is locked - the key used before is still the one in use")
     T_Same(SK_Key("anthropic"), KEY_OLD, "two spellings: and still read")
@@ -538,14 +541,14 @@ T_TwoSpellings() {
     T_Reset()
     T_WriteText(SK_File(), '{"Claude": "' K1 '", "claude": "' K2 '", "xai": "x1-test-PROJ-001", "grok": "x2-test-PROJ-001"}')
     r := SK_ImportPlain()
-    T_Eq(r["notice"], 'The file ' SK_File() ' holds two different keys for Anthropic (written as "Claude" and "claude"); xAI (written as "xai" and "grok"), so it has been left where it is and neither has been locked. Take out the one you do not use.',
+    T_Eq(r["notice"], T_D(0, SK_File(), 'Anthropic (written as "Claude" and "claude"); xAI (written as "xai" and "grok")'),
         "two spellings: the same name in another case, and two providers at once")
-    T_Check(r["failed"] && FileExist(SK_File()) && !FileExist(SK_LockedFile()), "two spellings: nothing locked, nothing deleted")
+    T_Check(r["failed"] && FileExist(SK_File()) && !FileExist(SK_LockedFile()) && !r["link"], "two spellings: nothing locked, nothing deleted, and so no advice and no link")
 
     T_Reset()
     T_WriteText(SK_File(), '{"anthropic": "' K1 '", "claude": " ' K1 ' ", "CLAUDE": ""}')
     r := SK_ImportPlain()
-    T_Check(!r["failed"] && r["notice"] == T_M4(1, SK_File()) && !FileExist(SK_File()) && T_LockedUnlocks("claude", K1),
+    T_Check(!r["failed"] && r["notice"] == T_A(1) && !FileExist(SK_File()) && T_LockedUnlocks("claude", K1),
         "two spellings: the same key under two names is no clash, and an empty value is no key")
 }
 
@@ -586,8 +589,8 @@ T_DeleteFails() {
     try {
         r := SK_ImportPlain()
         T_Check(r["failed"] && r["imported"] = 2 && T_SameBytes(before, T_Bytes(SK_File())), "delete fails: reported, the file is still there, untouched")
-        T_Eq(r["notice"], "Your API keys from " SK_File() " are locked to this computer, but the file could not be removed (Access is denied). Supervertaler tries again at its next start; you can also delete the file yourself."
-            . " It replaced the Anthropic key saved on this computer with the one from the file.", "delete fails: the notice says so, and what to do")
+        T_Eq(r["notice"], T_B(2, SK_File(), "Access is denied", " It replaced the Anthropic key saved on this computer with the one from the file."), "delete fails: the notice says so, and what to do")
+        T_Check(r["heading"] == "The old API key file could not be removed." && r["link"], "delete fails: a heading that names the problem, and the link, since the keys were moved")
         T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("openai", O1), "delete fails: the keys are locked all the same")
         lockedBefore := T_Bytes(SK_LockedFile())
         r := SK_ImportPlain()
@@ -663,7 +666,7 @@ T_Own() {
     T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("deepl", DL) && T_LockedUnlocks("custom_openai", KEY_CU), "own copies: each under the shared id, trimmed")
     T_Eq(IniRead(ini, "Keys", "anthropic", "?") IniRead(ini, "Keys", "deepl", "?") IniRead(ini, "Keys", "custom", "?"), "", "own copies: and blanked in settings.ini")
     T_Eq(IniRead(ini, "Hotkeys", "QuickTrans", ""), "^!t", "own copies: the rest of settings.ini is as it was")
-    T_Eq(r["notice"], "Locked 3 API keys from " ini " to this computer and removed them from that file. If that folder was ever shared or synced, replace those keys at the provider " T_Dash " see Help.",
+    T_Eq(r["notice"], T_A(3, "", "own"),
         "own copies: the notice")
     for k in [K1, DL, KEY_CU]
         T_Check(!InStr(T_Text(ini), k, true), "own copies: no key text left in settings.ini")
@@ -685,7 +688,7 @@ T_Own() {
     T_Eq(IniRead(ini, "Keys", "gemini", ""), GEM, "own copies: a copy whose locked entry can't be unlocked is kept")
     T_Eq(SK_Find("gemini")["status"], "unreadable", "own copies: and that key is still reported as unreadable, not swapped for the older copy")
     T_Check(!T_LockedRaw().Has("openai") && IniRead(ini, "Keys", "openai", "") == O1, "own copies: a key the plain file holds is left to the plain file's import, and kept meanwhile")
-    T_Eq(r["notice"], "Locked 1 API key from " ini " to this computer and removed it from that file. If that folder was ever shared or synced, replace that key at the provider " T_Dash " see Help.",
+    T_Eq(r["notice"], T_A(1, "", "own"),
         "own copies: the notice counts what was taken out of settings.ini")
     T_Check(!r["failed"], "own copies: none of that is a failure")
 
@@ -697,7 +700,7 @@ T_Own() {
     r := SK_ImportOwn()
     T_Check(r["failed"] && !T_LockedRaw().Has("claude") && IniRead(ini, "Keys", "anthropic", "") == K1 && IniRead(ini, "Keys", "claude", "") == K2,
         "own copies: two different keys for one provider - neither locked, both kept")
-    T_Check(InStr(r["notice"], 'The file ' ini ' holds two different keys for Anthropic (written as "anthropic" and "claude"), so they have been left where they are and neither has been locked. Take out the one you do not use.'),
+    T_Eq(r["notice"], T_A(1, "", "own") " Sidekick's settings hold two different keys for the same provider. The file " ini ' holds two different keys for Anthropic (written as "anthropic" and "claude"), so they have been left where they are and neither has been moved. Take out the one you do not use.',
         "own copies: and named")
     T_Check(T_LockedUnlocks("openai", O1) && IniRead(ini, "Keys", "openai", "?") = "", "own copies: the other key is imported")
     T_Same(SK_Key("anthropic"), K1, "own copies: the key Sidekick used is still read from settings.ini")
@@ -717,7 +720,7 @@ T_Own() {
         said := SK_ImportKeys()
     } finally
         hold.Close()
-    T_Check(InStr(said, "could not be locked to this computer"), "import fails: said so")
+    T_Check(InStr(said, "Your API keys could not be moved to safer storage.") = 1, "import fails: said so")
     T_Check(T_SameBytes(iniBefore, T_Bytes(ini)) && T_SameBytes(legacyBefore, T_Bytes(A_ScriptDir "\ChatGptAPI.ini")),
         "import fails: settings.ini [Keys] and ChatGptAPI.ini stay as they were, byte for byte")
     said := SK_ImportKeys()
@@ -746,7 +749,7 @@ T_Legacy() {
     r := SK_ImportOwn()
     T_Check(!r["failed"] && r["imported"] = 1 && T_LockedUnlocks("openai", KEY_LEGACY), "legacy: ChatGptAPI.ini's key is locked as the OpenAI key")
     T_Check(!FileExist(legacy), "legacy: and the file is deleted")
-    T_Eq(r["notice"], T_M4(1, legacy), "legacy: the notice is M4, naming the file")
+    T_Eq(r["notice"], T_A(1, "", "own"), "legacy: the notice that the key was moved")
     T_Same(SK_Key("openai"), KEY_LEGACY, "legacy: the key is read from the locked file")
 
     T_Reset()
@@ -860,7 +863,7 @@ T_Window() {
     elsewhere := T_LockWithEntropy(K1)
     T_WriteLocked(Map("claude", elsewhere, "openai", SK_Lock(O1)))
     IniWrite(KEY_OLD, SettingsFile(), "Keys", "anthropic")
-    SK_ImportNotice := T_M4(2, SK_File())
+    SK_ImportNotice := SK_Notice([SK_MovedPart("both", 2, "")], [])
     AI_ProvidersReload()
 
     PR_Build()
@@ -875,10 +878,7 @@ T_Window() {
     T_Eq(PR_KeyValue(row), "", "window: the box is empty - settings.ini's older key is not shown")
     T_Eq(GetKey(PR_Rows["openai"], "note", ""), "", "window: no note for a key that reads")
     T_Eq(PR_CannotAsk("anthropic"), T_M1("Anthropic"), "window: Models asks nothing, and says why")
-    shown := false
-    for hwnd, ctl in PR_Gui
-        shown := shown || (ctl.Type = "Text" && ctl.Text == SK_ImportNotice)
-    T_Check(shown, "window: the start-up import's notice (M4) is shown")
+    T_NoticeShown(SK_ImportNotice, "window: the notice that keys were moved")
 
     PR_Save()
     T_Check(InStr(PR_Status.Value, "Saved. ", true) = 1, "window: Save")
@@ -996,6 +996,93 @@ T_Timing() {
     T_Reset()
 }
 
+; The start-up import's notice in the providers window that is built now:
+; heading in bold, every paragraph in the box under it, the link a real link
+; to the Help page, in that order from the top.
+T_NoticeShown(said, name) {
+    heading := "", box := "", link := ""
+    for hwnd, ctl in PR_Gui {
+        if (ctl.Type = "Text" && said["heading"] != "" && ctl.Text == said["heading"])
+            heading := ctl
+        if (ctl.Type = "Edit" && InStr(ctl.Value, said["paragraphs"][1], true) = 1)
+            box := ctl
+        if (ctl.Type = "Link")
+            link := ctl
+    }
+    T_Check(heading != "" && T_IsBold(heading), name ": its heading is shown, in bold")
+    want := ""
+    for text in said["paragraphs"]
+        want .= (want = "" ? "" : "`n`n") text
+    T_Check(box != "" && StrReplace(box.Value, "`r") == want && (ControlGetStyle(box) & 0x800), name ": every paragraph is in the box under it, which cannot be typed in")
+    if said["link"] {
+        T_Check(link != "" && link.Text == '<a href="https://docs.supervertaler.com/api-keys#your-keys-were-moved">Why, and how to do it</a>',
+            name ": the link is a real link, with the Help page's address")
+        if (heading != "" && box != "" && link != "") {
+            heading.GetPos(, &hy, , &hh), box.GetPos(, &by, , &bh), link.GetPos(, &ly)
+            T_Check(by >= hy + hh && ly >= by + bh, name ": heading, paragraphs, link, from the top down")
+        }
+    } else
+        T_Check(link = "", name ": no link")
+}
+
+T_IsBold(ctl) {
+    font := SendMessage(0x31, 0, 0, ctl)                ; WM_GETFONT
+    lf := Buffer(92, 0)
+    DllCall("GetObjectW", "Ptr", font, "Int", 92, "Ptr", lf)
+    return NumGet(lf, 16, "Int") >= 700                 ; LOGFONT.lfWeight
+}
+
+; The longest notice there can be, in the providers window: it must fit the
+; height of every screen here, and the rows below it must not move under it.
+T_NoticeFits() {
+    global SK_ImportNotice
+    T_Reset()
+    long := "C:\Users\Acme Translations\SynologyDrive\Supervertaler\settings\api-keys.json"
+    clash := 'Anthropic (written as "anthropic" and "claude"); xAI (written as "xai" and "grok")'
+    parts := [SK_Part(true, "Your API key file holds two different keys for the same provider.",
+                  "The file " long " holds two different keys for " clash ", so it has been left where it is and neither has been moved. Take out the one you do not use."
+                  . " The other 12 keys in it are now kept on this computer, locked to your Windows sign-in."
+                  . " It replaced the Anthropic, DeepL, Gemini and OpenAI keys saved on this computer with the ones from the file.", SK_Advice("data", false)),
+              SK_MovedPart("own", 12, ""),
+              SK_Part(true, "Sidekick's settings hold two different keys for the same provider.", "The file " long " holds two different keys for " clash ", so they have been left where they are and neither has been moved. Take out the one you do not use."),
+              SK_NotMovedPart(long, "the Anthropic key did not read back from the locked key file")]
+    longest := SK_Notice(parts, [long ".damaged-20261229-214134.json", long ".damaged-20261229-214135.json"])
+    plainHeight := PR_BuildHeight("")
+    SK_ImportNotice := longest
+    h := PR_Build()
+    T_NoticeShown(SK_ImportNotice, "longest notice")
+    PR_Gui.Show("Hide w700 h" h)
+    DetectHiddenWindows(true)
+    WinGetPos(, , , &outer, PR_Gui.Hwnd)
+    DetectHiddenWindows(false)
+    lowest := 100000
+    Loop MonitorGetCount() {
+        MonitorGetWorkArea(A_Index, , &top, , &bot)
+        lowest := Min(lowest, bot - top)
+    }
+    T_Info("providers window with the longest notice (" StrLen(SK_ImportNotice["notice"]) " characters): " h " high inside, " outer " px outside at "
+        . A_ScreenDPI " dpi; without a notice " plainHeight " inside; the lowest screen's work area is " lowest " px")
+    T_Check(outer <= lowest, "longest notice: the window still fits the height of every screen on this computer")
+    ; And at 125% on a screen of the same usable height (912 px at 100%),
+    ; which may not be connected now: 47 px of frame and title bar there.
+    T_Check(h * 1.25 + 47 <= 1140, "longest notice: and would fit a 1200-pixel-high screen at 125%, by the same sum")
+    PR_Close()
+
+    ; The notice that keys were moved takes the same room: the box is three
+    ; lines whatever it holds.
+    SK_ImportNotice := SK_Notice([SK_MovedPart("data", 8, "")], [])
+    T_Eq(PR_BuildHeight(SK_ImportNotice), h, "longest notice: the ordinary notice makes the window no taller than the longest does")
+    SK_ImportNotice := ""
+}
+
+PR_BuildHeight(said) {
+    global SK_ImportNotice
+    SK_ImportNotice := said
+    h := PR_Build()
+    PR_Close()
+    return h
+}
+
 ; ---------------------------------------------------------------------------
 ; Phases run between Plugin Core steps (the runner does those).
 ; ---------------------------------------------------------------------------
@@ -1083,6 +1170,9 @@ T_Messages() {
 T_Notices() {
     r := SK_ImportPlain()
     out := "notice`t" r["notice"] "`nfailed`t" r["failed"] "`nimported`t" r["imported"] "`nplain`t" (FileExist(SK_File()) ? 1 : 0) "`n"
+    out .= "heading`t" r["heading"] "`nlinktext`t" (r["link"] ? SK_KeysMovedLinkText : "") "`nlinkurl`t" (r["link"] ? SK_KeysMovedUrl : "") "`n"
+    for text in r["paragraphs"]
+        out .= "paragraph" A_Index "`t" text "`n"
     FileAppend(out, T_Root "\sidekick-notice.txt", "UTF-8-RAW")
     T_Check(true, "notices: an import, written down for comparison")
 }
@@ -1109,7 +1199,7 @@ T_HeldLocked() {
     r := SK_ImportPlain()
     waited := A_TickCount - t
     T_Check(r["failed"] && r["imported"] = 0, "locked file can't be written: the import reports it")
-    T_Eq(r["notice"], T_M5(SK_File(), "the locked key file could not be written"), "locked file can't be written: M5")
+    T_Eq(r["notice"], T_E(SK_File(), "the locked key file could not be written"), "locked file can't be written: said so, with the reason")
     T_Check(waited >= 900, "locked file can't be written: after waiting out a writer for about a second (" waited " ms)")
     T_Check(T_SameBytes(plainBefore, T_Bytes(SK_File())), "locked file can't be written: the plain file stays, byte for byte")
     T_Same(SK_Key("anthropic"), K1, "locked file can't be written: its key is still read from it")
@@ -1138,7 +1228,7 @@ T_HeldLocked() {
 
 T_AfterHeld() {
     said := SK_ImportKeys()
-    T_Eq(said, T_M4(2, SK_File()) " " T_OwnNotice(1), "locked file can't be written: the next start finishes both imports")
+    T_Eq(said, T_A(3, "", "both"), "locked file can't be written: the next start finishes both imports")
     T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("deepl", DL) && T_LockedUnlocks("gemini", GEM) && T_LockedUnlocks("openai", O1), "locked file can't be written: every key is locked now")
     T_Check(!FileExist(SK_File()) && IniRead(SettingsFile(), "Keys", "gemini", "?") = "", "locked file can't be written: and the plain copies are gone")
     T_WritePlain(Map("mistral", MI))
@@ -1149,7 +1239,7 @@ T_HeldPlain() {
     before := T_Bytes(SK_LockedFile())
     r := SK_ImportPlain()
     T_Check(r["failed"] && T_SameBytes(before, T_Bytes(SK_LockedFile())), "plain file in use: the import reports it and changes nothing")
-    T_Eq(r["notice"], T_M5(SK_File(), "the file could not be opened: The process cannot access the file because it is being used by another process"), "plain file in use: M5, with Windows' reason")
+    T_Eq(r["notice"], T_E(SK_File(), "the file could not be opened: The process cannot access the file because it is being used by another process"), "plain file in use: said so, with Windows' reason")
     T_Same(SK_Key("anthropic"), K1, "plain file in use: a key the locked file holds is read all the same")
     found := SK_Find("mistral")
     T_Eq(found["status"] "/" found["why"], "unreadable/plain", "plain file in use: a key it may hold is unreadable just now, not absent")
@@ -1174,7 +1264,7 @@ T_Acl() {
     r := SK_ImportPlain()
     T_Check(FileExist(SK_LockedFile()) != "", "read-back fails: the locked file was written")
     T_Check(r["failed"] && r["imported"] = 0, "read-back fails: the import does not take the write's word for it")
-    T_Eq(r["notice"], T_M5(SK_File(), "the locked key file could not be read back"), "read-back fails: M5, saying so")
+    T_Eq(r["notice"], T_E(SK_File(), "the locked key file could not be read back"), "read-back fails: said so")
     T_Check(T_SameBytes(plainBefore, T_Bytes(SK_File())), "read-back fails: the plain file is left, byte for byte")
     T_Same(SK_Key("anthropic"), K1, "read-back fails: and its key is still read from it")
     ; The plain file's key is still "present" to use - read from the plain
@@ -1185,7 +1275,7 @@ T_Acl() {
     iniBefore := T_Bytes(SettingsFile()), legacyBefore := T_Bytes(A_ScriptDir "\ChatGptAPI.ini")
     T_Eq(SK_Find("anthropic")["status"], "present", "read-back fails: the key is present to use, by way of the plain file")
     said := SK_ImportKeys()
-    T_Check(InStr(said, "could not be locked to this computer"), "read-back fails: the whole start-up import says it failed")
+    T_Check(InStr(said, "Your API keys could not be moved to safer storage.") = 1 && SK_ImportNotice["failed"] && !SK_ImportNotice["link"], "read-back fails: the whole start-up import says it failed, with no advice and no link")
     r := SK_ImportOwn()
     T_Check(r["failed"], "read-back fails: Sidekick's own copies are not imported")
     T_Check(T_SameBytes(iniBefore, T_Bytes(SettingsFile())), "read-back fails: settings.ini [Keys] is as it was, byte for byte - a key read by fallback is not a locked key")
@@ -1211,7 +1301,7 @@ T_AfterAcl() {
 T_ArriveImport() {
     r := SK_ImportPlain()
     T_Check(!r["failed"] && r["imported"] = 1, "delivered meanwhile: the import of the first file succeeds")
-    T_Eq(r["notice"], T_M4(1, SK_File()), "delivered meanwhile: M4 for the file that was read")
+    T_Eq(r["notice"], T_A(1), "delivered meanwhile: the notice for the file that was read")
     T_Check(T_LockedUnlocks("claude", K1), "delivered meanwhile: its key is locked")
     T_Check(FileExist(SK_File()) != "" && T_PlainHas("claude", K2) && T_PlainHas("openai", O1), "delivered meanwhile: the file that arrived is still there, whole - it was never read, so it was not deleted")
     T_Check(InStr(T_LogText(), "Another api-keys.json arrived while the previous one was being locked; it is locked at the next start."), "delivered meanwhile: noted in the log")
@@ -1230,7 +1320,7 @@ T_ArriveDeliver() {
 
 T_AfterArrive() {
     r := SK_ImportPlain()
-    T_Eq(r["notice"], T_M4(2, SK_File()) " It replaced the Anthropic key saved on this computer with the one from the file.", "delivered meanwhile: the next start locks the file that arrived")
+    T_Eq(r["notice"], T_A(2, " It replaced the Anthropic key saved on this computer with the one from the file."), "delivered meanwhile: the next start locks the file that arrived")
     T_Check(T_LockedUnlocks("claude", K2) && T_LockedUnlocks("openai", O1) && !FileExist(SK_File()), "delivered meanwhile: and removes it")
 }
 
@@ -1273,13 +1363,40 @@ T_M1(name) => "Your " name " key can't be read on this computer " T_Dash " it wa
             . "or your Windows password was reset. Paste the key in again; nothing else is affected."
 T_M2(name) => "Can't use your " name " key " T_Dash " it can't be read on this computer (saved under another Windows sign-in, "
             . "or your Windows password was reset). Paste it in again in Settings " Chr(0x2192) " AI providers."
-T_M4(n, path) => "Locked " n " API key" (n = 1 ? "" : "s") " from " path " to this computer and removed the file. "
-            . "If that folder was ever shared or synced, replace " (n = 1 ? "that key" : "those keys") " at the provider " T_Dash " see Help."
-T_M5(path, why) => "Your API keys in " path " could not be locked to this computer (" why
-            . "). They are still being used from that file, which has been left where it is."
+; The import's notices as one string: heading, paragraphs, a space between.
+; where: "data" (Plugin Core's words), "own" or "both" (Sidekick's).
+T_Advice(one, where := "data") {
+    return (where = "data" ? "If your data folder has ever been synced, shared or copied to another computer or a cloud service, the old file may still exist there"
+          : where = "own" ? "If that folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there"
+          : "If either folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there")
+         . ", so it is worth replacing " (one ? "that key" : "those keys") " at the provider."
+}
+T_A(n, said := "", where := "data") {
+    place := where = "data" ? "in your Supervertaler data folder" : where = "own" ? "in Sidekick's own folder" : "in your Supervertaler data folder and in Sidekick's own folder"
+    gone := where = "data" ? "the old file was removed" : "the old copies were removed"
+    return (n = 1 ? "New: your API key is now stored more safely. Until now it was also kept as readable text " place ". It is now kept only on this computer, locked to your Windows sign-in. Your key was moved"
+                  : "New: your API keys are now stored more safely. Until now they were also kept as readable text " place ". They are now kept only on this computer, locked to your Windows sign-in. Your " n " keys were moved")
+         . " and " gone ". Nothing changes in how you work." said " " T_Advice(n = 1, where)
+}
+T_B(n, path, why, said := "") {
+    return "The old API key file could not be removed. "
+         . (n = 1 ? "Your key is now kept on this computer, locked to your Windows sign-in, and is used from there. The old file, which holds it as readable text, "
+                  : "Your " n " keys are now kept on this computer, locked to your Windows sign-in, and are used from there. The old file, which holds them as readable text, ")
+         . "could not be removed (" why "): " path ". Supervertaler tries again at its next start; you can also delete the file yourself." said " " T_Advice(n = 1)
+}
+T_C(n, path) {
+    return "Your API key file could not be read completely. The file " path " is not a valid API key file, so it has been left where it is. "
+         . (n = 0 ? "Correct it, or delete it if you no longer need it."
+                  : "The " (n = 1 ? "key" : n " keys") " found in it " (n = 1 ? "is" : "are") " now kept on this computer, locked to your Windows sign-in. Check the file, then delete it. " T_Advice(n = 1))
+}
+T_D(n, path, clash) {
+    return "Your API key file holds two different keys for the same provider. The file " path " holds two different keys for " clash
+         . ", so it has been left where it is and neither has been moved. Take out the one you do not use."
+         . (n = 0 ? "" : " The other " (n = 1 ? "key" : n " keys") " in it " (n = 1 ? "is" : "are") " now kept on this computer, locked to your Windows sign-in. " T_Advice(n = 1))
+}
+T_E(path, why) => "Your API keys could not be moved to safer storage. They are still kept as readable text in " path
+            . " and are still used from there, so nothing changes for now. Supervertaler tries again at its next start. Reason: " why "."
 T_M6(path) => "The file holding your locked API keys was damaged and has been set aside as " path ". Please paste your keys in again."
-T_OwnNotice(n) => "Locked " n " API key" (n = 1 ? "" : "s") " from " SettingsFile() " to this computer and removed " (n = 1 ? "it" : "them") " from that file. "
-            . "If that folder was ever shared or synced, replace " (n = 1 ? "that key" : "those keys") " at the provider " T_Dash " see Help."
 
 T_Engine(id) {
     for e in QT_Engines()

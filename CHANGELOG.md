@@ -25,9 +25,11 @@ guesswork.
   an old `ChatGptAPI.ini`. It checks that each key reads back from the locked
   file, and only then removes the plain copy: the key file is deleted, the
   `[Keys]` entries are blanked, and `ChatGptAPI.ini` is deleted if it holds
-  nothing else. The providers window tells you once what was locked. If the
-  folder a key was in was ever shared or synced, replace that key at the
-  provider.
+  nothing else. **Settings → AI providers & keys…** then starts with a notice,
+  "New: your API keys are now stored more safely.", which says how many keys
+  were moved. If the folder a key was in has ever been synced, shared or
+  copied elsewhere, it is worth replacing that key at the provider; the notice
+  links to the Help page that explains why and how.
 - **A file that is not a valid key file is never deleted.** Nor is one that
   holds two different keys for the same provider under two names, such as
   `anthropic` and `claude`: Sidekick leaves it where it is and says which

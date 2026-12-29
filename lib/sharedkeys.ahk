@@ -57,9 +57,12 @@
 ; Where a missing or unreadable key is entered, as the messages name it.
 global SK_Place := "Settings → AI providers"
 
-; What the start-up import has to tell the user (M4, M5, M6 and the like);
+; What the start-up import has to tell the user, in parts (SK_Notice);
 ; shown in the providers window for the rest of the session.
-global SK_ImportNotice := ""
+global SK_ImportNotice := ""       ; "" or the Map SK_Notice makes
+; The Help link under a notice that keys were moved: the one place for each.
+global SK_KeysMovedUrl := "https://docs.supervertaler.com/api-keys#your-keys-were-moved"
+global SK_KeysMovedLinkText := "Why, and how to do it"
 
 ; Path of the shared file, or "" when there is no data root to find.
 SK_File() {
@@ -575,18 +578,35 @@ SK_EscapePlain(s) {
 ; product holds one of the files at that moment.
 SK_ImportKeys() {
     global SK_ImportNotice
-    notice := ""
-    for step in [SK_ImportPlain, SK_ImportOwn] {
-        try {
-            said := step()["notice"]
-            if (said != "")
-                notice .= (notice = "" ? "" : " ") said
-        } catch Error as e {
-            SK_Log("API keys not imported: " e.Message)
-        }
+    none := Map("parts", [], "setAside", "", "movedIds", [], "said", "", "failed", false)
+    p := none, o := none
+    try p := SK_ImportPlain()
+    catch Error as e
+        SK_Log("API keys not imported: " e.Message)
+    try o := SK_ImportOwn()
+    catch Error as e
+        SK_Log("API keys not imported: " e.Message)
+
+    parts := []
+    if (!p["failed"] && p["movedIds"].Length > 0 && o["movedIds"].Length > 0) {
+        ; The same event for the user: one notice, one count - of providers,
+        ; so a key that was in both places is one key.
+        all := SK_NewMap()
+        for ids in [p["movedIds"], o["movedIds"]]
+            for id in ids
+                all[id] := true
+        parts.Push(SK_MovedPart("both", all.Count, p["said"]))
+        for part in o["parts"]
+            if !part.Has("moved")
+                parts.Push(part)
+    } else {
+        for from in [p["parts"], o["parts"]]
+            for part in from
+                parts.Push(part)
     }
-    SK_ImportNotice := notice
-    return notice
+    said := SK_Notice(parts, [p["setAside"], o["setAside"]])
+    SK_ImportNotice := (said["notice"] = "") ? "" : said
+    return said["notice"]
 }
 
 ; The step-2 import of the shared plain file. Every key in it is locked to
@@ -610,7 +630,7 @@ SK_ImportKeys() {
 ;
 ; Returns Map("imported", n, "failed", bool, "notice", sentence or "").
 SK_ImportPlain() {
-    result := Map("imported", 0, "failed", false, "notice", "")
+    result := SK_NewResult()
     plainPath := SK_File()
     if (plainPath = "")
         return result
@@ -635,11 +655,11 @@ SK_ImportPlain() {
             ; None, or another product was importing it and has finished.
             if (err = 2 || err = 3 || !FileExist(plainPath))
                 return result
-            return SK_Report(result, true, SK_ImportFailed(plainPath, "the file could not be opened: " SK_WinMessage(err)))
+            return SK_Report(result, plainPath, SK_NotMovedPart(plainPath, "the file could not be opened: " SK_WinMessage(err)))
         }
         SK_ImportHeld(plainPath, h, result)
     } catch Error as e {
-        SK_Report(result, true, SK_ImportFailed(plainPath, e.Message))
+        SK_Report(result, plainPath, SK_NotMovedPart(plainPath, e.Message))
     } finally {
         if h
             DllCall("CloseHandle", "Ptr", h)
@@ -663,28 +683,35 @@ SK_ImportHeld(plainPath, h, result) {
     if (n > 0) {
         why := SK_LockAndReadBack(keys, &setAside, &replaced)
         if (why != "")
-            return SK_Report(result, true, SK_WithDamaged(SK_ImportFailed(plainPath, why), setAside))
+            return SK_Report(result, plainPath, SK_NotMovedPart(plainPath, why), setAside)
         result["imported"] := n
         said := SK_ReplacedNotice(replaced)
     }
+
+    ; Plugin Core's sentences, word for word (its ImportHeld).
+    one := (n = 1)
+    kept := (one ? "is" : "are") " now kept on this computer, locked to your Windows sign-in"
+    advice := (n > 0) ? SK_Advice("data", one) : ""
 
     if (clash != "") {
         ; Two spellings of one provider, two different keys. Which one the
         ; user means cannot be known here, so neither is locked and the file
         ; stays: deleting it would lose one of them without a word.
-        return SK_Report(result, true, SK_WithDamaged(
+        return SK_Report(result, plainPath, SK_Part(true,
+            "Your API key file holds two different keys for the same provider.",
             "The file " plainPath " holds two different keys for " clash
-            . ", so it has been left where it is and neither has been locked. Take out the one you do not use."
-            . (n > 0 ? " The other " SK_Count(n) " in it " (n = 1 ? "is" : "are") " locked to this computer." : "")
-            . said, setAside))
+            . ", so it has been left where it is and neither has been moved. Take out the one you do not use."
+            . (n > 0 ? " The other " (one ? "key" : n " keys") " in it " kept "." : "")
+            . said, advice), setAside)
     }
 
     if !valid {
-        return SK_Report(result, true, SK_WithDamaged(
+        return SK_Report(result, plainPath, SK_Part(true,
+            "Your API key file could not be read completely.",
             "The file " plainPath " is not a valid API key file, so it has been left where it is. "
-            . (n > 0 ? "The " SK_Count(n) " found in it " (n = 1 ? "is" : "are") " locked to this computer; check the file, then delete it."
+            . (n > 0 ? "The " (one ? "key" : n " keys") " found in it " kept ". Check the file, then delete it."
                      : "Correct it, or delete it if you no longer need it.")
-            . said, setAside))
+            . said, advice), setAside)
     }
 
     ; Through the handle that read it, and while that is still held. Nobody
@@ -692,16 +719,21 @@ SK_ImportHeld(plainPath, h, result) {
     ; renamed over its name in that moment is not the one deleted.
     err := SK_DeleteHeld(h)
     if err {
-        return SK_Report(result, true, SK_WithDamaged(
-            "Your API keys from " plainPath " are locked to this computer, but the file could not be removed ("
-            . SK_WinMessage(err) "). Supervertaler tries again at its next start; you can also delete the file yourself."
-            . said, setAside))
+        body := (n = 0) ? "The old file "
+              : (one ? "Your key " : "Your " n " keys ") kept ", and " (one ? "is" : "are") " used from there. "
+              . "The old file, which holds " (one ? "it" : "them") " as readable text, "
+        body .= "could not be removed (" SK_WinMessage(err) "): " plainPath
+              . ". Supervertaler tries again at its next start; you can also delete the file yourself." said
+        return SK_Report(result, plainPath, SK_Part(true, "The old API key file could not be removed.", body, advice), setAside)
     }
 
-    if (n > 0)
-        SK_Report(result, false, SK_WithDamaged(SK_LockedNotice(n, plainPath, "removed the file") said, setAside))
-    else if (setAside != "")
-        result["notice"] := SK_DamagedNotice(setAside)
+    if (n > 0) {
+        for kid, key in keys
+            result["movedIds"].Push(kid)
+        result["said"] := said
+        SK_Report(result, plainPath, SK_MovedPart("data", n, said), setAside)
+    } else if (setAside != "")
+        SK_Report(result, plainPath, "", setAside)
 }
 
 ; Locks each key into the locked file, then reads the file back from disk and
@@ -826,7 +858,7 @@ SK_ReadPlainForImport(text, &keys, &clash) {
 ;
 ; Returns Map("imported", n, "failed", bool, "notice", sentence or "").
 SK_ImportOwn() {
-    result := Map("imported", 0, "failed", false, "notice", "")
+    result := SK_NewResult()
     ini := SettingsFile()
     legacyPath := A_ScriptDir "\ChatGptAPI.ini"
     lockedPath := SK_LockedFile()
@@ -881,7 +913,7 @@ SK_ImportOwn() {
         why := (written < 0) ? "the locked key file could not be written"
              : (st.refused > 0) ? "Windows would not lock " SK_Count(st.refused) : ""
         failedFile := ""
-        blanked := 0
+        moved := SK_NewMap()            ; providers whose own copy was removed
         legacyDone := Safe("openai")
         for item in own {
             if !Safe(item.id) {
@@ -900,7 +932,7 @@ SK_ImportOwn() {
             if (AI_Ini(ini, "Keys", item.name, "") == item.raw) {
                 try {
                     IniWrite("", ini, "Keys", item.name)
-                    blanked++
+                    moved[item.id] := true
                 } catch {
                     SK_Log("settings.ini could not be changed: its copy of the " item.id " key is locked to this computer but still there.")
                 }
@@ -909,39 +941,43 @@ SK_ImportOwn() {
         result["imported"] := st.added
 
         ; ChatGptAPI.ini goes when its key is safe, or it had none.
-        legacyGone := false
         if (h && (legacyDone || legacyKey = "")) {
             if legacyWhole {
                 derr := SK_DeleteHeld(h)
                 if derr
                     SK_Log("ChatGptAPI.ini could not be removed (" SK_WinMessage(derr) "); the next start tries again.")
-                else
-                    legacyGone := true
+                else if (legacyKey != "")
+                    moved["openai"] := true
             } else if (legacyKey != "") {
                 DllCall("CloseHandle", "Ptr", h), h := 0
                 if (Trim(AI_Ini(legacyPath, "ChatGptAPI", "API_Key", "")) == legacyKey) {
                     try {
                         IniWrite("", legacyPath, "ChatGptAPI", "API_Key")
-                        blanked++
+                        moved["openai"] := true
                     }
                 }
             }
         }
 
-        notice := ""
-        if (blanked > 0)
-            notice := SK_LockedNotice(blanked, ini, "removed " (blanked = 1 ? "it" : "them") " from that file")
-        if (legacyGone && legacyKey != "")
-            notice .= (notice = "" ? "" : " ") SK_LockedNotice(1, legacyPath, "removed the file")
-        if (clash != "")
-            notice .= (notice = "" ? "" : " ") "The file " ini " holds two different keys for " clash
-                    . ", so they have been left where they are and neither has been locked. Take out the one you do not use."
-        if (failedFile != "") {
-            notice .= (notice = "" ? "" : " ") "Your API keys in " failedFile " could not be locked to this computer ("
-                    . why "). They are still being used from that file, which has been left as it is."
+        ; The same voice as the plain file's notices: to the user it is the
+        ; same event. These three are Sidekick's own sentences.
+        parts := []
+        if (moved.Count > 0) {
+            parts.Push(SK_MovedPart("own", moved.Count, ""))
+            for kid, x in moved
+                result["movedIds"].Push(kid)
         }
-        if (notice != "" || setAside != "")
-            SK_Report(result, failedFile != "" || clash != "", SK_WithDamaged(notice, setAside))
+        if (clash != "")
+            parts.Push(SK_Part(true, "Sidekick's settings hold two different keys for the same provider.",
+                "The file " ini " holds two different keys for " clash
+                . ", so they have been left where they are and neither has been moved. Take out the one you do not use."))
+        if (failedFile != "")
+            parts.Push(SK_NotMovedPart(failedFile, why))
+        if (parts.Length > 0 || setAside != "") {
+            result["parts"] := parts
+            result["setAside"] := setAside
+            SK_Finish(result, failedFile != "" || clash != "", ini)
+        }
         return result
     } catch Error as e {
         SK_Log("Sidekick's own key copies not imported: " e.Message)
@@ -1046,18 +1082,7 @@ SK_LegacyIsOnlyKey(text, key) {
 ; The import's sentences, worded as Plugin Core words them.
 ; ---------------------------------------------------------------------------
 
-; M4, for a file that was removed or a file the keys were taken out of.
-SK_LockedNotice(n, path, removed) {
-    return "Locked " SK_Count(n) " from " path " to this computer and " removed ". "
-         . "If that folder was ever shared or synced, replace " (n = 1 ? "that key" : "those keys")
-         . " at the provider – see Help."
-}
 
-; M5; the reason is Sidekick's own where Windows gave none.
-SK_ImportFailed(plainPath, why) {
-    return "Your API keys in " plainPath " could not be locked to this computer (" why
-         . "). They are still being used from that file, which has been left where it is."
-}
 
 ; Added to an import's notice when a key from the file took the place of a
 ; different one already saved on this computer; "" when none did. Provider
@@ -1097,18 +1122,106 @@ SK_NotSaved(inUse, first) {
     return said
 }
 
-SK_WithDamaged(notice, setAside) {
-    return (setAside = "") ? notice : notice (notice = "" ? "" : " ") SK_DamagedNotice(setAside)
-}
 
 SK_Count(n) {
     return n (n = 1 ? " API key" : " API keys")
 }
 
-SK_Report(result, failed, notice) {
+; What an import gives back:
+;   imported   keys locked and read back
+;   failed     a plain copy is still there
+;   notice     what to tell the user, as one string; "" for nothing
+;   heading, paragraphs, link   the same in parts, for a window (SK_Notice)
+;   parts, setAside, movedIds, said   for SK_ImportKeys, which makes one
+;              notice of the plain file's import and Sidekick's own
+SK_NewResult() {
+    return Map("imported", 0, "failed", false, "notice", "", "heading", "", "paragraphs", [], "link", false,
+               "parts", [], "setAside", "", "movedIds", [], "said", "")
+}
+
+; One part of a notice: a heading, what happened, and - when keys were moved
+; out of a readable file - the advice about copies of that file, which is
+; what the Help link goes with.
+SK_Part(failed, heading, body, advice := "") {
+    paragraphs := [body]
+    if (advice != "")
+        paragraphs.Push(advice)
+    return Map("failed", failed, "heading", heading, "paragraphs", paragraphs, "link", advice != "")
+}
+
+; where: "data" (the plain file in the data folder - Plugin Core's words),
+; "own" (settings.ini, ChatGptAPI.ini) or "both".
+SK_Advice(where, one) {
+    return (where = "data" ? "If your data folder has ever been synced, shared or copied to another computer or a cloud service, the old file may still exist there"
+          : where = "own"  ? "If that folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there"
+          :                  "If either folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there")
+         . ", so it is worth replacing " (one ? "that key" : "those keys") " at the provider."
+}
+
+; Keys moved and their readable copies removed: the one notice that is about
+; the change itself, not about a problem.
+SK_MovedPart(where, n, said) {
+    one := (n = 1)
+    place := (where = "data") ? "in your Supervertaler data folder"
+           : (where = "own")  ? "in Sidekick's own folder"
+           :                    "in your Supervertaler data folder and in Sidekick's own folder"
+    body := one
+        ? "Until now it was also kept as readable text " place ". It is now kept only on this computer, locked to your Windows sign-in. Your key was moved"
+        : "Until now they were also kept as readable text " place ". They are now kept only on this computer, locked to your Windows sign-in. Your " n " keys were moved"
+    body .= " and " (where = "data" ? "the old file was" : "the old copies were") " removed. Nothing changes in how you work." said
+    part := SK_Part(false,
+        one ? "New: your API key is now stored more safely." : "New: your API keys are now stored more safely.",
+        body, SK_Advice(where, one))
+    part["moved"] := true
+    return part
+}
+
+; Nothing was moved; the keys are still read from the readable file (M5).
+SK_NotMovedPart(path, why) {
+    return SK_Part(true, "Your API keys could not be moved to safer storage.",
+        "They are still kept as readable text in " path " and are still used from there, so nothing changes for now. "
+        . "Supervertaler tries again at its next start. Reason: " RTrim(Trim(why), ". ") ".")
+}
+
+; Parts as one notice: the first part's heading is the heading; a later
+; part's heading is a paragraph of its own. A damaged locked file that was
+; set aside on the way (M6) comes last. link: show the Help link
+; (SK_KeysMovedLinkText, SK_KeysMovedUrl) after the paragraphs.
+SK_Notice(parts, setAsides) {
+    heading := "", paragraphs := [], link := false, failed := false
+    for part in parts {
+        if (A_Index = 1)
+            heading := part["heading"]
+        else
+            paragraphs.Push(part["heading"])
+        for text in part["paragraphs"]
+            paragraphs.Push(text)
+        link := link || part["link"]
+        failed := failed || part["failed"]
+    }
+    for path in setAsides
+        if (path != "")
+            paragraphs.Push(SK_DamagedNotice(path))
+    flat := heading
+    for text in paragraphs
+        flat .= (flat = "" ? "" : " ") text
+    return Map("heading", heading, "paragraphs", paragraphs, "link", link, "failed", failed, "notice", flat)
+}
+
+; An import's result for one part (or none, when only a damaged locked file
+; was set aside), logged with the file and the count the notice leaves out.
+SK_Report(result, path, part, setAside := "") {
+    result["parts"] := (part = "") ? [] : [part]
+    result["setAside"] := setAside
+    return SK_Finish(result, part != "" && part["failed"], path)
+}
+
+SK_Finish(result, failed, path) {
+    said := SK_Notice(result["parts"], [result["setAside"]])
     result["failed"] := failed
-    result["notice"] := notice
-    SK_Log(notice)
+    for field in ["heading", "paragraphs", "link", "notice"]
+        result[field] := said[field]
+    SK_Log(said["notice"] " [file: " path "; keys moved: " result["imported"] "]")
     return result
 }
 

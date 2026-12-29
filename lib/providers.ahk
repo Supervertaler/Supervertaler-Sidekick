@@ -21,6 +21,7 @@
 global PR_Gui      := ""
 global PR_Rows     := Map()    ; engine id -> Map of that row's controls
 global PR_Status   := ""
+global PR_ImportLink := ""    ; the Help link under the import notice, if any
 global PR_ShowKeys := ""
 global PR_Ollama   := ""
 global PR_Custom   := ""
@@ -157,12 +158,9 @@ PR_Build() {
     cw := Map("name", 104, "key", 268, "model", 178, "btn", 62)
     y  := 60
 
-    ; What the start-up import did or could not do (M4, M5, M6).
-    if (SK_ImportNotice != "") {
-        note := PR_Gui.Add("Text", "xm y" (y - 6) " w660 " PR_NoteColour, SK_ImportNotice)
-        note.GetPos(, , , &h)
-        y += h + 4
-    }
+    ; What the start-up import did or could not do.
+    if (SK_ImportNotice != "")
+        y := PR_AddImportNotice(SK_ImportNotice, y - 6)
 
     PR_Gui.SetFont("s9 Bold")
     PR_Gui.Add("Text", "xm y" y " w" cw["name"], "Engine")
@@ -266,6 +264,39 @@ PR_Build() {
     if (first != "")
         PR_Status.Value := first
     return y + 90
+}
+
+; The start-up import's notice (SK_Notice): its heading in bold, its
+; paragraphs, and the Help link when keys were moved out of a readable file.
+; The paragraphs go in a box of three lines that scrolls - room for the first
+; paragraph of the usual notice - because the window is already close to the
+; height of a laptop screen and the longest notice is over twenty lines:
+; measured at 250% scaling, a box of four lines made the window three pixels
+; taller than the screen's work area. In the note colour only when it reports a problem.
+; Returns the y below it.
+PR_AddImportNotice(said, y) {
+    global PR_Gui, PR_ImportLink
+    colour := said["failed"] ? " " PR_NoteColour : ""
+    if (said["heading"] != "") {
+        PR_Gui.SetFont("s9 Bold")
+        PR_Gui.Add("Text", "xm y" y " w660" colour, said["heading"]).GetPos(, , , &h)
+        PR_Gui.SetFont("s9 Norm")
+        y += h + 3
+    }
+    body := ""
+    for text in said["paragraphs"]
+        body .= (body = "" ? "" : "`r`n`r`n") text
+    PR_Gui.Add("Edit", "xm y" y " w660 r3 ReadOnly VScroll -WantReturn" colour, body).GetPos(, , , &h)
+    y += h + 3
+    ; A SysLink with no Click handler opens its address in the browser.
+    PR_ImportLink := ""
+    if said["link"] {
+        PR_ImportLink := PR_Gui.Add("Link", "xm y" y " w660",
+            '<a href="' SK_KeysMovedUrl '">' SK_KeysMovedLinkText '</a>')
+        PR_ImportLink.GetPos(, , , &h)
+        y += h + 3
+    }
+    return y + 4
 }
 
 ; ---------------------------------------------------------------------------

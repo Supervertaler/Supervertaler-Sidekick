@@ -401,6 +401,9 @@ foreach ($exe in $exes) {
             @{ Name = 'a settings file put there by mistake'; Plain = "{`"claude`": `"$K2`", `"window`": {`"x`": 1}, `"debug`": true}"; Locked = $null },
             @{ Name = 'not a key file at all'; Plain = 'these are my keys'; Locked = @{ claude = $K1 } },
             @{ Name = 'a file with no keys'; Plain = "{`"_comment`": `"nothing here`", `"claude`": `"`"}"; Locked = @{ claude = $K1 } },
+            @{ Name = 'one key (singular throughout)'; Plain = "{`"claude`": `"$K1`"}"; Locked = $null },
+            @{ Name = 'two spellings and no other key (no advice, no link)'; Plain = "{`"anthropic`": `"$K1`", `"claude`": `"$K2`"}"; Locked = $null },
+            @{ Name = 'a read-only file with two keys'; Plain = "{`"claude`": `"$K2`", `"openai`": `"$O1`"}"; Locked = $null; ReadOnly = $true },
             @{ Name = 'a read-only file, which cannot be deleted'; Plain = "{`"claude`": `"$K2`"}"; Locked = @{ claude = $K1 }; ReadOnly = $true }
         )
         foreach ($scene in $scenes) {
@@ -412,14 +415,17 @@ foreach ($exe in $exes) {
                 if ($scene.ReadOnly) { (Get-Item -LiteralPath $plainPath).IsReadOnly = $true }
                 if ($who -eq 'core') {
                     $r = $store::ImportPlainFile()
-                    $told[$who] = @{ Notice = [string]$r.Notice; Failed = [bool]$r.Failed; Imported = [int]$r.Imported }
+                    $told[$who] = @{ Notice = [string]$r.Notice; Failed = [bool]$r.Failed; Imported = [int]$r.Imported
+                        Parts = (@([string]$r.Heading) + @($r.Paragraphs) + @([string]$r.LinkText, [string]$r.LinkUrl)) -join "`n" }
                 } else {
                     $mine = Join-Path $root 'sidekick-notice.txt'
                     Remove-Item -LiteralPath $mine -ErrorAction SilentlyContinue
                     Invoke-Phase $exe 'notices'
                     $got = @{}
                     if (Test-Path -LiteralPath $mine) { foreach ($l in [IO.File]::ReadAllLines($mine, $utf8)) { $f = $l.Split("`t", 2); $got[$f[0]] = $f[1] } }
-                    $told[$who] = @{ Notice = [string]$got['notice']; Failed = ($got['failed'] -eq '1'); Imported = [int]$got['imported'] }
+                    $paras = @($got.Keys | Where-Object { $_ -like 'paragraph*' } | Sort-Object { [int]$_.Substring(9) } | ForEach-Object { $got[$_] })
+                    $told[$who] = @{ Notice = [string]$got['notice']; Failed = ($got['failed'] -eq '1'); Imported = [int]$got['imported']
+                        Parts = (@([string]$got['heading']) + $paras + @([string]$got['linktext'], [string]$got['linkurl'])) -join "`n" }
                     Remove-Item -LiteralPath $mine -ErrorAction SilentlyContinue
                 }
                 $told[$who].PlainLeft = Test-Path -LiteralPath $plainPath
@@ -427,11 +433,14 @@ foreach ($exe in $exes) {
             }
             $same = ($told.core.Notice -ceq $told.sidekick.Notice) -and ($told.core.Failed -eq $told.sidekick.Failed) -and
                     ($told.core.Imported -eq $told.sidekick.Imported) -and ($told.core.PlainLeft -eq $told.sidekick.PlainLeft) -and
+                    ($told.core.Parts -ceq $told.sidekick.Parts) -and
                     (Same-Keys $told.core.Keys $told.sidekick.Keys)
-            Check $same "[$bits] import, as core does it: $($scene.Name) - the same notice word for word, the same outcome, the same keys locked"
+            Check $same "[$bits] import, as core does it: $($scene.Name) - the same heading, paragraphs and link word for word, the same outcome, the same keys locked"
             if (-not $same) {
                 Write-Host "      core:     failed=$($told.core.Failed) imported=$($told.core.Imported) plain left=$($told.core.PlainLeft) | $($told.core.Notice)"
                 Write-Host "      sidekick: failed=$($told.sidekick.Failed) imported=$($told.sidekick.Imported) plain left=$($told.sidekick.PlainLeft) | $($told.sidekick.Notice)"
+                Write-Host "      core parts:     $($told.core.Parts -replace "`n", ' || ')"
+                Write-Host "      sidekick parts: $($told.sidekick.Parts -replace "`n", ' || ')"
             }
         }
         Clear-KeyFiles
