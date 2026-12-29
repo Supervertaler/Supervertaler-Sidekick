@@ -33,9 +33,10 @@ guesswork.
   `anthropic` and `claude`: Sidekick leaves it where it is and says which
   provider, so that you can take out the key you do not use.
 - **A key that could not be saved is said not to be saved.** If the locked
-  file cannot be written, the providers window names the key instead of
-  showing "Saved", and the key that worked before still works. **Save** now
-  writes only the keys you changed in the window.
+  file cannot be written, the providers window says "Your Anthropic key could
+  not be saved, so the key used before is still in use." instead of "Saved",
+  and that key does still work. **Save** now writes only the keys you changed
+  in the window.
 
 ### Fixed
 

@@ -898,21 +898,32 @@ T_Window() {
     T_Check(!FileExist(SK_File()), "window: still no plain api-keys.json")
 
     ; A save that cannot be written: the locked file is held, as another
-    ; program might hold it. Each key waits a second for it.
+    ; program might hold it. Each key waits a second for it. One key that
+    ; replaces a key in use, and one for a provider that had none.
     PR_Rows["gemini"]["masked"].Value := GEM
+    PR_Rows["anthropic"]["masked"].Value := K1
     before := T_Bytes(SK_LockedFile())
     hold := FileOpen(SK_LockedFile(), "r -rwd")
     try
         PR_Save()
     finally
         hold.Close()
-    T_Check(InStr(PR_Status.Value, "The " PR_Rows["gemini"]["on"].Text " key was not saved: it could not be locked to this computer, so nothing about it has changed. Try again in a moment. Everything else is saved. ") = 1,
-        "window: a save that fails is shown as a failed save, naming the one key that was changed and no other", PR_Status.Value)
+    T_Check(InStr(PR_Status.Value, "Your Anthropic key could not be saved, so the key used before is still in use. Your Gemini key could not be saved. Try again in a moment. Everything else is saved. ", true) = 1,
+        "window: a save that fails is shown as a failed save, naming the two keys that were changed and no other", PR_Status.Value)
+    T_Check(!InStr(PR_Status.Value, K1, true) && !InStr(PR_Status.Value, GEM, true), "window: and no part of a key")
     T_Check(T_SameBytes(before, T_Bytes(SK_LockedFile())) && !FileExist(SK_File()) && IniRead(SettingsFile(), "Keys", "gemini", "") = "",
         "window: and nothing was written anywhere - not the locked file, not a plain file, not settings.ini")
     T_Same(SK_Key("anthropic"), K2, "window: the keys that worked still work")
     PR_Save()
-    T_Check(InStr(PR_Status.Value, "Saved. ", true) = 1 && T_LockedUnlocks("gemini", GEM), "window: Save again, once the file is free, saves it")
+    T_Check(InStr(PR_Status.Value, "Saved. ", true) = 1 && T_LockedUnlocks("gemini", GEM) && T_LockedUnlocks("claude", K1), "window: Save again, once the file is free, saves them")
+
+    ; The sentence itself, the same in every Supervertaler product.
+    T_Eq(SK_NotSaved([], []), "", "not saved: nothing to say when every key was saved")
+    T_Eq(SK_NotSaved(["Anthropic"], []), "Your Anthropic key could not be saved, so the key used before is still in use.", "not saved: one key that was in use")
+    T_Eq(SK_NotSaved(["OpenAI", "Anthropic"], []), "Your Anthropic and OpenAI keys could not be saved, so the keys used before are still in use.", "not saved: two, in alphabetical order")
+    T_Eq(SK_NotSaved(["OpenAI", "DeepL", "Anthropic"], []), "Your Anthropic, DeepL and OpenAI keys could not be saved, so the keys used before are still in use.", "not saved: three, with a comma and one and")
+    T_Eq(SK_NotSaved([], ["Gemini"]), "Your Gemini key could not be saved.", "not saved: a first key - no key was in use before, so that half is not said")
+    T_Eq(SK_NotSaved([], ["Mistral", "Gemini"]), "Your Gemini and Mistral keys could not be saved.", "not saved: two first keys")
     PR_Close()
     SK_ImportNotice := ""
 

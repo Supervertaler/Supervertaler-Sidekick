@@ -838,7 +838,7 @@ PR_Save() {
     global PR_Rows, PR_Status, PR_AutoAI, PR_RawMT
 
     ini := SettingsFile()
-    notSaved := [], keyNote := ""
+    notSaved := [], notSavedFirst := [], keyNote := ""
 
     try {
         PR_ApplyEndpoints()
@@ -865,7 +865,8 @@ PR_Save() {
                         try row["noteCtl"].Visible := false
                     }
                 } else
-                    notSaved.Push(row["on"].Text)
+                    ; A key was in use before only if one was shown here.
+                    (Trim(row["was"]) != "" ? notSaved : notSavedFirst).Push(SK_Name(SK_Id(id)))
             }
             if row.Has("model")
                 IniWrite(Trim(row["model"].Text), ini, "QuickTrans",
@@ -879,16 +880,9 @@ PR_Save() {
     }
 
     ; A key that could not be locked is not saved, and is said not to be.
-    for name in notSaved
-        keyNote .= (A_Index = 1 ? "" : A_Index = notSaved.Length ? " and " : ", ") name
-    if (notSaved.Length = 1)
-        keyNote := "The " keyNote " key was not saved: it could not be locked "
-                 . "to this computer, so nothing about it has changed. Try "
-                 . "again in a moment. Everything else is saved. "
-    else if (notSaved.Length > 1)
-        keyNote := "The " keyNote " keys were not saved: they could not be "
-                 . "locked to this computer, so nothing about them has "
-                 . "changed. Try again in a moment. Everything else is saved. "
+    keyNote := SK_NotSaved(notSaved, notSavedFirst)
+    if (keyNote != "")
+        keyNote .= " Try again in a moment. Everything else is saved. "
 
     active := QT_ActiveEngines().Length
     PR_Status.Value := (keyNote != "" ? keyNote : "Saved. ")

@@ -1063,17 +1063,38 @@ SK_ImportFailed(plainPath, why) {
 ; different one already saved on this computer; "" when none did. Provider
 ; names only.
 SK_ReplacedNotice(names) {
-    if (names.Length = 0)
-        return ""
+    list := SK_NameList(names, &n)
+    return (n = 0) ? ""
+        : (n = 1) ? " It replaced the " list " key saved on this computer with the one from the file."
+        : " It replaced the " list " keys saved on this computer with the ones from the file."
+}
+
+; Provider names in alphabetical order: "A", "A and B", "A, B and C".
+SK_NameList(names, &n) {
     sorted := SK_NewMap()
     for name in names
         sorted[name] := true
-    list := "", i := 0
+    list := "", i := 0, n := sorted.Count
     for name in sorted
-        list .= (++i = 1 ? "" : i = sorted.Count ? " and " : ", ") name
-    return (sorted.Count = 1)
-        ? " It replaced the " list " key saved on this computer with the one from the file."
-        : " It replaced the " list " keys saved on this computer with the ones from the file."
+        list .= (++i = 1 ? "" : i = n ? " and " : ", ") name
+    return list
+}
+
+; The sentence for keys that could not be saved - the same one in every
+; Supervertaler product. inUse: providers (by name) that had a key in use
+; before the save, which is therefore still in use; first: providers that had
+; none, so there is nothing to fall back on and nothing more to say.
+SK_NotSaved(inUse, first) {
+    said := ""
+    list := SK_NameList(inUse, &n)
+    if (n = 1)
+        said := "Your " list " key could not be saved, so the key used before is still in use."
+    else if (n > 1)
+        said := "Your " list " keys could not be saved, so the keys used before are still in use."
+    list := SK_NameList(first, &n)
+    if (n > 0)
+        said .= (said = "" ? "" : " ") "Your " list " key" (n = 1 ? "" : "s") " could not be saved."
+    return said
 }
 
 SK_WithDamaged(notice, setAside) {

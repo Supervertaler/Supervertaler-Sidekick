@@ -595,7 +595,15 @@ T_Reset() {
 
 T_Line(s) {
     global T_Results
-    FileAppend(s "`n", T_Results, "UTF-8")
+    ; A virus scanner may have the file open for a moment after the last line.
+    Loop 100 {
+        try {
+            FileAppend(s "`n", T_Results, "UTF-8")
+            return
+        }
+        Sleep(20)
+    }
+    ExitApp(4)
 }
 
 T_Check(cond, name, detail := "") {
