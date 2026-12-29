@@ -1062,6 +1062,19 @@ T_Messages() {
         out .= "none`t" SK_Id(id) "`tM2`t" SK_NoKey(id) "`n"
     FileAppend(out, T_Root "\sidekick-messages.txt", "UTF-8-RAW")
     T_Check(StrSplit(Trim(out, "`n"), "`n").Length = 30, "messages: 30 sentences written for comparison")
+
+    ; The name each provider goes by in a sentence about its key, and how
+    ; several are joined, for comparison with core's ProviderName(s).
+    out := "", all := []
+    for id in ["anthropic", "claude", "openai", "gemini", "grok", "xai", "mistral", "deepseek", "openrouter", "custom", "custom_openai",
+               "ollama", "deepl", "google", "microsoft", "trados:custom_openai:Acme server"] {
+        out .= id "`t" SK_Name(SK_Id(id)) "`n"
+        all.Push(SK_Name(SK_Id(id)))
+    }
+    out .= "*1`t" SK_NameList([SK_Name("openai")], &n) "`n"
+    out .= "*2`t" SK_NameList([SK_Name("openai"), SK_Name("claude")], &n) "`n"
+    out .= "*all`t" SK_NameList(all, &n) "`n"
+    FileAppend(out, T_Root "\sidekick-names.txt", "UTF-8-RAW")
 }
 
 ; The runner has put a plain file (and perhaps a locked one) in place, the

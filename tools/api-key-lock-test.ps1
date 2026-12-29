@@ -372,6 +372,21 @@ foreach ($exe in $exes) {
         }
         Clear-KeyFiles
         foreach ($id in $ids) { $same = $same -and $states["none|$id|M2"] -ceq $store::MissingKeyMessage($id, $place) }
+
+        # The provider names used in every sentence about a key, and how
+        # several are joined, against core's ProviderName and ProviderNames.
+        $mine = Join-Path $root 'sidekick-names.txt'
+        $names = [ordered]@{}
+        if (Test-Path -LiteralPath $mine) { foreach ($l in [IO.File]::ReadAllLines($mine, $utf8)) { $f = $l.Split("`t", 2); $names[$f[0]] = $f[1] } }
+        Remove-Item -LiteralPath $mine -ErrorAction SilentlyContinue
+        if ($store.GetMethod('ProviderName')) {
+            $given = @($names.Keys | Where-Object { -not $_.StartsWith('*') })
+            $differ = @($given | Where-Object { $names[$_] -cne $store::ProviderName($_) })
+            $lists = ($names['*1'] -ceq $store::ProviderNames([string[]]@('openai'))) -and
+                     ($names['*2'] -ceq $store::ProviderNames([string[]]@('openai', 'claude'))) -and
+                     ($names['*all'] -ceq $store::ProviderNames([string[]]$given))
+            Check ($given.Count -eq 16 -and $differ.Count -eq 0 -and $lists) "[$bits] names: every provider is named as core names it ($($given.Count) ids), and several are joined as core joins them$(if ($differ) { ' - differ: ' + ($differ -join ', ') })"
+        } else { Write-Host "SKIP  [$bits] names: this build of Plugin Core has no ProviderName" }
         Check $same "[$bits] messages: M1 and M2 for a key locked elsewhere and for a damaged file, and the sentence for no key at all, word for word as core says them (6 providers)"
 
         # The same import of the same plain file: what is said, what is left,
