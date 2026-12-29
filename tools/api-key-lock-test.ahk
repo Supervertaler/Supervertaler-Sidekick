@@ -702,6 +702,30 @@ T_Own() {
     T_Check(T_LockedUnlocks("openai", O1) && IniRead(ini, "Keys", "openai", "?") = "", "own copies: the other key is imported")
     T_Same(SK_Key("anthropic"), K1, "own copies: the key Sidekick used is still read from settings.ini")
 
+    ; The plain file's import fails (two spellings), so its key is used from
+    ; the plain file but is not locked: the own copies of it stay.
+    T_Reset()
+    T_WriteText(SK_File(), '{"anthropic": "' K1 '", "claude": "' K2 '", "openai": "' O1 '"}')
+    T_WriteText(SK_LockedFile(), "")
+    hold := FileOpen(SK_LockedFile(), "r -rwd")
+    IniWrite(K1, ini, "Keys", "anthropic")
+    IniWrite(O1, ini, "Keys", "openai")
+    T_WriteText(A_ScriptDir "\ChatGptAPI.ini", "[ChatGptAPI]`r`nAPI_Key=" O1 "`r`n")
+    iniBefore := T_Bytes(ini), legacyBefore := T_Bytes(A_ScriptDir "\ChatGptAPI.ini")
+    try {
+        T_Eq(SK_Find("openai")["status"], "present", "import fails: the key is present to use, read from the plain file")
+        said := SK_ImportKeys()
+    } finally
+        hold.Close()
+    T_Check(InStr(said, "could not be locked to this computer"), "import fails: said so")
+    T_Check(T_SameBytes(iniBefore, T_Bytes(ini)) && T_SameBytes(legacyBefore, T_Bytes(A_ScriptDir "\ChatGptAPI.ini")),
+        "import fails: settings.ini [Keys] and ChatGptAPI.ini stay as they were, byte for byte")
+    said := SK_ImportKeys()
+    T_Check(T_LockedUnlocks("openai", O1) && IniRead(ini, "Keys", "openai", "?") = "" && !FileExist(A_ScriptDir "\ChatGptAPI.ini"),
+        "import fails: once the OpenAI key reads back from the locked file itself, its own copies go")
+    T_Check(!T_LockedRaw().Has("claude") && IniRead(ini, "Keys", "anthropic", "") == K1,
+        "import fails: the Anthropic key, which the plain file's clash kept from being locked, keeps its copy in settings.ini")
+
     ; A save blanks the old copy, so a removed key cannot come back from it.
     T_Reset()
     IniWrite(K1, ini, "Keys", "anthropic")
@@ -1129,8 +1153,20 @@ T_Acl() {
     T_Eq(r["notice"], T_M5(SK_File(), "the locked key file could not be read back"), "read-back fails: M5, saying so")
     T_Check(T_SameBytes(plainBefore, T_Bytes(SK_File())), "read-back fails: the plain file is left, byte for byte")
     T_Same(SK_Key("anthropic"), K1, "read-back fails: and its key is still read from it")
+    ; The plain file's key is still "present" to use - read from the plain
+    ; file - but nothing is locked, so Sidekick's own copies of it stay.
     IniWrite(GEM, SettingsFile(), "Keys", "gemini")
+    IniWrite(K1, SettingsFile(), "Keys", "anthropic")
+    T_WriteText(A_ScriptDir "\ChatGptAPI.ini", "[ChatGptAPI]`r`nAPI_Key=" KEY_LEGACY "`r`n")
+    iniBefore := T_Bytes(SettingsFile()), legacyBefore := T_Bytes(A_ScriptDir "\ChatGptAPI.ini")
+    T_Eq(SK_Find("anthropic")["status"], "present", "read-back fails: the key is present to use, by way of the plain file")
+    said := SK_ImportKeys()
+    T_Check(InStr(said, "could not be locked to this computer"), "read-back fails: the whole start-up import says it failed")
     r := SK_ImportOwn()
+    T_Check(r["failed"], "read-back fails: Sidekick's own copies are not imported")
+    T_Check(T_SameBytes(iniBefore, T_Bytes(SettingsFile())), "read-back fails: settings.ini [Keys] is as it was, byte for byte - a key read by fallback is not a locked key")
+    T_Check(T_SameBytes(legacyBefore, T_Bytes(A_ScriptDir "\ChatGptAPI.ini")), "read-back fails: ChatGptAPI.ini is as it was, byte for byte")
+    T_Check(T_SameBytes(plainBefore, T_Bytes(SK_File())), "read-back fails: and so is the plain file, after a second try")
     T_Eq(IniRead(SettingsFile(), "Keys", "gemini", ""), GEM, "read-back fails: settings.ini's key is not blanked either")
     T_Same(SK_Key("gemini"), GEM, "read-back fails: and is still read")
 }
@@ -1140,6 +1176,8 @@ T_AfterAcl() {
     T_Check(!r["failed"] && !FileExist(SK_File()) && T_LockedUnlocks("claude", K1), "read-back fails: once the file can be read, the next start finishes")
     SK_ImportOwn()
     T_Check(T_LockedUnlocks("gemini", GEM) && IniRead(SettingsFile(), "Keys", "gemini", "?") = "", "read-back fails: settings.ini's key too")
+    T_Check(IniRead(SettingsFile(), "Keys", "anthropic", "?") = "" && !FileExist(A_ScriptDir "\ChatGptAPI.ini") && T_LockedUnlocks("openai", KEY_LEGACY),
+        "read-back fails: and now that each key reads back from the locked file itself, the own copies go")
 }
 
 ; A sync tool delivers a new api-keys.json while the first is being imported.
