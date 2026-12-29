@@ -64,6 +64,7 @@ OpenLibraryEditor(*) {
     global LE_Gui
     if (LE_Gui != "") {
         LE_Gui.Show()
+        PR_OfferKeyNotice(LE_Gui)
         return
     }
 
@@ -103,6 +104,7 @@ OpenLibraryEditor(*) {
 
     LE_BuildTree()
     LE_Gui.Show("w860 h560")
+    PR_OfferKeyNotice(LE_Gui)
 }
 
 ; ---------------------------------------------------------------------------

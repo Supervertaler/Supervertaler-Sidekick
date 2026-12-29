@@ -549,6 +549,7 @@ OpenHotkeyEditor(*) {
 
     if (HKE_Gui != "") {
         HKE_Gui.Show()
+        PR_OfferKeyNotice(HKE_Gui)
         return
     }
 
@@ -595,6 +596,7 @@ OpenHotkeyEditor(*) {
 
     HKE_Refresh()
     HKE_Gui.Show("w860 h560")
+    PR_OfferKeyNotice(HKE_Gui)
 }
 
 ; The list takes whatever the window offers; the Shortcut column, being the

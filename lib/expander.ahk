@@ -289,6 +289,7 @@ OpenExpansionEditor(*) {
 
     if (EX_Gui != "") {
         EX_Gui.Show()
+        PR_OfferKeyNotice(EX_Gui)
         return
     }
 
@@ -331,6 +332,7 @@ OpenExpansionEditor(*) {
     EX_Status := EX_Gui.Add("Text", "xm y+10 w700", "")
     EX_Refresh()
     EX_Gui.Show("w730 h560")
+    PR_OfferKeyNotice(EX_Gui)
 }
 
 ; Plain words for the option letters, because ":?*:" means nothing to anyone

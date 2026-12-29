@@ -57,10 +57,19 @@
 ; Where a missing or unreadable key is entered, as the messages name it.
 global SK_Place := "Settings → AI providers"
 
-; What the start-up import has to tell the user, in parts (SK_Notice):
-; shown in a small window of its own the first time the providers window is
-; opened, then cleared (SK_NoticeSeen).
-global SK_ImportNotice := ""       ; "" or the Map SK_Notice makes
+; What this start's import could not do, until the user has been shown it:
+; "" or Map("parts", [...], "setAsides", [...]). Found again at every start,
+; so it is kept nowhere else.
+global SK_ImportProblems := ""
+; "Your keys were moved" is kept in a note beside the locked file, shared with
+; the other Supervertaler products (SK_MovedNoteFile). This is a note that
+; could not be written: kept for this session, so that it is at least shown
+; before Sidekick closes.
+global SK_MovedUnsaved := ""
+; Which providers this session moved, and from where: the note does not say
+; where a key was, so only the session that moved Sidekick's own copies can
+; say "in Sidekick's own folder".
+global SK_MovedHere := Map("data", SK_NewMap(), "own", SK_NewMap())
 ; The Help link under a notice that keys were moved: the one place for each.
 global SK_KeysMovedUrl := "https://docs.supervertaler.com/api-keys#your-keys-were-moved"
 global SK_KeysMovedLinkText := "Why, and how to do it"
@@ -569,8 +578,8 @@ SK_EscapePlain(s) {
 ; ---------------------------------------------------------------------------
 
 ; Everything Sidekick does about keys when it starts: the shared plain file,
-; then its own old copies. Whatever there is to tell the user is kept in
-; SK_ImportNotice for the providers window - never a pop-up - and logged.
+; then its own old copies. Whatever there is to tell the user is logged and
+; waits (SK_PendingNotice) for a Sidekick settings window - never at start-up.
 ; Nothing here may stop Sidekick starting.
 ;
 ; Cost: with no plain file and nothing in settings.ini [Keys], a failed open
@@ -578,8 +587,8 @@ SK_EscapePlain(s) {
 ; fraction of a millisecond each. Up to about two seconds when another
 ; product holds one of the files at that moment.
 SK_ImportKeys() {
-    global SK_ImportNotice
-    none := Map("parts", [], "setAside", "", "movedIds", [], "replaced", [], "failed", false)
+    global SK_ImportProblems
+    none := Map("parts", [], "setAside", "", "movedIds", [], "failed", false)
     p := none, o := none
     try p := SK_ImportPlain()
     catch Error as e
@@ -588,98 +597,181 @@ SK_ImportKeys() {
     catch Error as e
         SK_Log("API keys not imported: " e.Message)
 
-    ; "Your keys were moved" is said once, and only this start can say it:
-    ; the readable copies are gone. So it is kept (SK_KeepMoved) until the
-    ; user has seen it, and what an earlier start moved and nobody saw yet
-    ; is part of the same notice: one event for the user, one count - of
-    ; providers, so a key that was in two places is one key.
-    kept := SK_KeptMoved()
-    ids := SK_NewMap(), names := SK_NewMap()
-    fromData := kept["data"], fromOwn := kept["own"]
-    for id in kept["ids"]
-        ids[id] := true
-    for name in kept["replaced"]
-        names[name] := true
-    news := false
-    if (!p["failed"] && p["movedIds"].Length > 0) {
-        fromData := true, news := true
-        for id in p["movedIds"]
-            ids[id] := true
-        for name in p["replaced"]
-            names[name] := true
-    }
-    if (o["movedIds"].Length > 0) {
-        fromOwn := true, news := true
-        for id in o["movedIds"]
-            ids[id] := true
-    }
-
-    parts := []
-    if (ids.Count > 0) {
-        idList := [], nameList := []
-        for id, x in ids
-            idList.Push(id)
-        for name, x in names
-            nameList.Push(name)
-        parts.Push(SK_MovedPart(fromData && fromOwn ? "both" : fromData ? "data" : "own", ids.Count, SK_ReplacedNotice(nameList)))
-        if news
-            SK_KeepMoved(Map("data", fromData ? 1 : 0, "own", fromOwn ? 1 : 0, "ids", idList, "replaced", nameList))
-    }
-    ; A problem is found again at every start for as long as it is there.
-    for from in [p["parts"], o["parts"]]
-        for part in from
-            if !part.Has("moved")
+    ; What was moved is in the shared note by now (SK_RememberMoved), which
+    ; also holds a damaged locked file set aside on the way. What could not
+    ; be done is this session's to tell.
+    parts := [], setAsides := []
+    for from in [p, o] {
+        moved := false
+        for part in from["parts"] {
+            if part.Has("moved")
+                moved := true
+            else
                 parts.Push(part)
+        }
+        if (!moved && from["setAside"] != "")
+            setAsides.Push(from["setAside"])
+    }
+    SK_ImportProblems := (parts.Length > 0 || setAsides.Length > 0) ? Map("parts", parts, "setAsides", setAsides) : ""
 
-    said := SK_Notice(parts, [p["setAside"], o["setAside"]])
-    SK_ImportNotice := (said["notice"] = "") ? "" : said
-    return said["notice"]
+    said := SK_PendingNotice()
+    return (said = "") ? "" : said["notice"]
 }
 
-; What earlier starts moved that the user has not been told yet: which kind
-; of place it came from, which providers, and which providers' saved keys it
-; replaced. Provider ids and names only - never a key. Kept in settings.ini,
-; [Sidekick] KeysMoved, as one line of JSON.
-SK_KeptMoved() {
-    kept := Map("data", 0, "own", 0, "ids", [], "replaced", [])
+; What there is to tell the user about the import, now: "" or the Map
+; SK_Notice makes, with "moved" true when it includes "your keys were moved".
+; That part comes from the shared note, read now - another Supervertaler
+; product may have shown it since Sidekick started, and then it is gone - and
+; is one notice with one count however many starts and products moved keys.
+; Asking changes nothing; say SK_NoticeSeen(said) when it has been on screen.
+;
+; Cost: one check for a file; when the note is there, one small read.
+SK_PendingNotice() {
+    parts := [], setAsides := [], moved := false
+    note := SK_MovedNote()
+    if (note != "" && note["providers"].Length > 0) {
+        fromData := false, fromOwn := false
+        for id in note["providers"] {
+            if SK_MovedHere["own"].Has(id)
+                fromOwn := true
+            if (SK_MovedHere["data"].Has(id) || !SK_MovedHere["own"].Has(id))
+                fromData := true
+        }
+        parts.Push(SK_MovedPart(fromData && fromOwn ? "both" : fromOwn ? "own" : "data",
+            note["providers"].Length, SK_ReplacedNotice(note["replaced"])))
+        setAsides.Push(note["damaged"])
+        moved := true
+    }
+    if (SK_ImportProblems != "") {
+        parts.Push(SK_ImportProblems["parts"]*)
+        setAsides.Push(SK_ImportProblems["setAsides"]*)
+    }
+    said := SK_Notice(parts, setAsides)
+    if (said["notice"] = "")
+        return ""
+    said["moved"] := moved
+    return said
+}
+
+; The user has closed the notice. This session's problems are not shown
+; again; the note is removed, so no product offers "your keys were moved"
+; again - but only when that was part of what was shown: a note another
+; product wrote meanwhile has not been seen. If the note cannot be removed
+; (logged), the notice is shown once more.
+SK_NoticeSeen(said) {
+    global SK_ImportProblems, SK_MovedUnsaved
+    SK_ImportProblems := ""
+    if !(said is Map && said.Has("moved") && said["moved"])
+        return
+    SK_MovedUnsaved := ""
+    path := SK_MovedNoteFile()
     try {
-        text := AI_Ini(SettingsFile(), "Sidekick", "KeysMoved", "")
-        if (text = "")
-            return kept
+        if (path != "" && FileExist(path))
+            FileDelete(path)
+    } catch Error as e {
+        SK_Log("api-keys.moved.json could not be removed (" e.Message "): the notice about moved API keys will be shown once more.")
+    }
+}
+
+; The file that remembers a move nobody has been told about yet: beside the
+; locked file, so per Windows account and outside the data folder. The same
+; file, in the same format, as Plugin Core's (ApiKeyStore.MovedNoteFilePath):
+;   {"_comment": "...", "providers": ["claude"], "replaced": [], "damaged": null}
+; providers: canonical ids moved; replaced: ids whose saved key was replaced
+; by a different one; damaged: a damaged locked file set aside on the way.
+; Never a key.
+SK_MovedNoteFile() {
+    locked := SK_LockedFile()
+    if (locked = "")
+        return ""
+    SplitPath(locked, , &dir)
+    return dir "\api-keys.moved.json"
+}
+
+; The note: the one that could not be written, else the one on disk; "" when
+; there is none or it cannot be read (logged, never thrown).
+SK_MovedNote() {
+    if (SK_MovedUnsaved != "")
+        return SK_MovedUnsaved
+    path := SK_MovedNoteFile()
+    if (path = "" || !FileExist(path))
+        return ""
+    try {
+        text := SK_Decode(SK_ReadBytes(path, &why))
+        if (why = "missing")
+            return ""
+        if (why != "")
+            throw Error("the file is " why)
         read := Jxon_Load(&text)
-        for field in ["data", "own"]
-            kept[field] := (read.Has(field) && read[field]) ? 1 : 0
-        for field in ["ids", "replaced"]
+        if !(read is Map)
+            throw Error("not a JSON object")
+        note := Map("providers", [], "replaced", [], "damaged", "")
+        for field in ["providers", "replaced"] {
+            seen := SK_NewMap()
             if (read.Has(field) && read[field] is Array)
                 for item in read[field]
-                    if (item is String && Trim(item) != "")
-                        kept[field].Push(item)
+                    if (item is String && Trim(item, " `t`r`n") != "" && !seen.Has(item)) {
+                        seen[item] := true
+                        note[field].Push(item)
+                    }
+        }
+        if (read.Has("damaged") && read["damaged"] is String)
+            note["damaged"] := read["damaged"]
+        return note
     } catch Error as e {
-        SK_Log("settings.ini [Sidekick] KeysMoved could not be read: " e.Message)
+        SK_Log("api-keys.moved.json could not be read (" e.Message "); the notice about moved API keys is not shown.")
+        return ""
     }
-    return kept
 }
 
-; If this cannot be written, the notice is still shown for the rest of this
-; session, but a restart before the user opens the providers window loses it.
-SK_KeepMoved(kept) {
-    try IniWrite(Jxon_Dump(kept), SettingsFile(), "Sidekick", "KeysMoved")
-    catch Error as e
-        SK_Log("The notice that keys were moved could not be kept for the next start: " e.Message)
-}
-
-; The user has seen the notice. If settings.ini cannot be changed, the notice
-; that keys were moved is shown once more after the next start.
-SK_NoticeSeen() {
-    global SK_ImportNotice
-    SK_ImportNotice := ""
+; Adds a move to the note, as Plugin Core's RememberMoved does: what the note
+; already holds stays, each id once. Written to a temporary file and renamed
+; over. For the plain file this is called while that file is still held,
+; which orders two products that start together; for Sidekick's own copies
+; nothing else writes at that moment but another product's import, and if the
+; two do meet, one of them counts fewer keys - the notice is still shown.
+; If the note cannot be written (logged) it is kept for this session.
+SK_RememberMoved(ids, replaced, setAside) {
+    global SK_MovedUnsaved
+    note := Map("providers", [], "replaced", [], "damaged", setAside)
     try {
-        if (AI_Ini(SettingsFile(), "Sidekick", "KeysMoved", "") != "")
-            IniDelete(SettingsFile(), "Sidekick", "KeysMoved")
+        before := SK_MovedNote()
+        for field, now in Map("providers", ids, "replaced", replaced) {
+            seen := SK_NewMap()
+            for from in [now, before = "" ? [] : before[field]]
+                for id in from
+                    if !seen.Has(id) {
+                        seen[id] := true
+                        note[field].Push(id)
+                    }
+        }
+        if (note["damaged"] = "" && before != "")
+            note["damaged"] := before["damaged"]
+
+        json := '{"_comment":' SK_JsonString("Supervertaler: API keys were moved to the locked key file and the user has not been told yet. Provider ids only, never a key. Removed once a product has shown the notice.")
+        for field in ["providers", "replaced"] {
+            json .= ',"' field '":['
+            for id in note[field]
+                json .= (A_Index = 1 ? "" : ",") SK_JsonString(id)
+            json .= "]"
+        }
+        json .= ',"damaged":' (note["damaged"] = "" ? "null" : SK_JsonString(note["damaged"])) "}"
+
+        path := SK_MovedNoteFile()
+        size := StrPut(json, "UTF-8") - 1
+        buf := Buffer(size + 1)
+        StrPut(json, buf, "UTF-8")
+        if (path != "" && SK_WriteFile(path, buf, size, true) = "written") {
+            SK_MovedUnsaved := ""
+            return
+        }
+        SK_Log("The notice about moved API keys could not be kept for later (" path " was not written): it can be shown in this session only.")
     } catch Error as e {
-        SK_Log("settings.ini could not be changed, so the notice that keys were moved shows once more after the next start: " e.Message)
+        SK_Log("The notice about moved API keys could not be kept for later: " e.Message)
     }
+    SK_MovedUnsaved := note
 }
+
 
 ; The step-2 import of the shared plain file. Every key in it is locked to
 ; this Windows account, replacing what the locked file holds for that
@@ -800,10 +892,14 @@ SK_ImportHeld(plainPath, h, result) {
     }
 
     if (n > 0) {
-        for kid, key in keys
+        for kid, key in keys {
             result["movedIds"].Push(kid)
-        result["replaced"] := replaced
+            SK_MovedHere["data"][kid] := true
+        }
         SK_Report(result, plainPath, SK_MovedPart("data", n, said), setAside)
+        ; Still inside the hold on the plain file, so two products starting
+        ; together write the note one after the other.
+        SK_RememberMoved(result["movedIds"], replaced, setAside)
     } else if (setAside != "")
         SK_Report(result, plainPath, "", setAside)
 }
@@ -839,7 +935,7 @@ SK_LockAndReadBack(keys, &setAside, &replaced) {
             entries[kid] := blob
             changed := true
             if (Trim(had, " `t`r`n") != "")
-                st.over.Push(SK_Name(kid))
+                st.over.Push(kid)
         }
         return changed
     }
@@ -1036,8 +1132,11 @@ SK_ImportOwn() {
         parts := []
         if (moved.Count > 0) {
             parts.Push(SK_MovedPart("own", moved.Count, ""))
-            for kid, x in moved
+            for kid, x in moved {
                 result["movedIds"].Push(kid)
+                SK_MovedHere["own"][kid] := true
+            }
+            SK_RememberMoved(result["movedIds"], [], setAside)
         }
         if (clash != "")
             parts.Push(SK_Part(true, "Sidekick's settings hold two different keys for the same provider.",
@@ -1159,7 +1258,10 @@ SK_LegacyIsOnlyKey(text, key) {
 ; Added to an import's notice when a key from the file took the place of a
 ; different one already saved on this computer; "" when none did. Provider
 ; names only.
-SK_ReplacedNotice(names) {
+SK_ReplacedNotice(ids) {
+    names := []
+    for id in ids
+        names.Push(SK_Name(id))
     list := SK_NameList(names, &n)
     return (n = 0) ? ""
         : (n = 1) ? " It replaced the " list " key saved on this computer with the one from the file."
@@ -1204,11 +1306,11 @@ SK_Count(n) {
 ;   failed     a plain copy is still there
 ;   notice     what to tell the user, as one string; "" for nothing
 ;   heading, paragraphs, link   the same in parts, for a window (SK_Notice)
-;   parts, setAside, movedIds, replaced   for SK_ImportKeys, which makes one
+;   parts, setAside, movedIds   for SK_ImportKeys, which makes one
 ;              notice of the plain file's import and Sidekick's own
 SK_NewResult() {
-    return Map("imported", 0, "failed", false, "notice", "", "heading", "", "paragraphs", [], "link", false,
-               "parts", [], "setAside", "", "movedIds", [], "replaced", [])
+    return Map("imported", 0, "failed", false, "notice", "", "heading", "", "paragraphs", [], "link", false, "linkAfter", 0,
+               "parts", [], "setAside", "", "movedIds", [])
 }
 
 ; One part of a notice: a heading, what happened, and - when keys were moved
@@ -1260,7 +1362,7 @@ SK_NotMovedPart(path, why) {
 ; set aside on the way (M6) comes last. link: show the Help link
 ; (SK_KeysMovedLinkText, SK_KeysMovedUrl) after the paragraphs.
 SK_Notice(parts, setAsides) {
-    heading := "", paragraphs := [], link := false, failed := false
+    heading := "", paragraphs := [], link := false, failed := false, linkAfter := 0
     for part in parts {
         if (A_Index = 1)
             heading := part["heading"]
@@ -1268,6 +1370,10 @@ SK_Notice(parts, setAsides) {
             paragraphs.Push(part["heading"])
         for text in part["paragraphs"]
             paragraphs.Push(text)
+        ; The link goes under the advice, which is the last paragraph of the
+        ; part that has it (Plugin Core's LinkAfterParagraph); once.
+        if (part["link"] && !link)
+            linkAfter := paragraphs.Length
         link := link || part["link"]
         failed := failed || part["failed"]
     }
@@ -1277,7 +1383,7 @@ SK_Notice(parts, setAsides) {
     flat := heading
     for text in paragraphs
         flat .= (flat = "" ? "" : " ") text
-    return Map("heading", heading, "paragraphs", paragraphs, "link", link, "failed", failed, "notice", flat)
+    return Map("heading", heading, "paragraphs", paragraphs, "link", link, "linkAfter", linkAfter, "failed", failed, "notice", flat)
 }
 
 ; An import's result for one part (or none, when only a damaged locked file
@@ -1291,7 +1397,7 @@ SK_Report(result, path, part, setAside := "") {
 SK_Finish(result, failed, path) {
     said := SK_Notice(result["parts"], [result["setAside"]])
     result["failed"] := failed
-    for field in ["heading", "paragraphs", "link", "notice"]
+    for field in ["heading", "paragraphs", "link", "linkAfter", "notice"]
         result[field] := said[field]
     SK_Log(said["notice"] " [file: " path "; keys moved: " result["imported"] "]")
     return result

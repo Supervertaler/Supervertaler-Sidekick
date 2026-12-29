@@ -132,6 +132,7 @@ AB_Show(*) {
     close.OnEvent("Click", AB_Close)
     AB_Gui.Show()
     close.Focus()
+    PR_OfferKeyNotice(AB_Gui)
     SendMessage(0xB1, 0, 0, folder)                      ; EM_SETSEL: a long path shows from its start
     SendMessage(0xB7, 0, 0, folder)                      ; EM_SCROLLCARET
 }

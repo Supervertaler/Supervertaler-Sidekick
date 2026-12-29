@@ -52,6 +52,9 @@ T_Main() {
         case "render":        T_Render()
         case "messages":      T_Messages()
         case "notices":       T_Notices()
+        case "note-show":     T_NoteShow()
+        case "note-seen":     T_NoteSeen()
+        case "note-own":      T_NoteOwn()
         case "plain-render":  T_PlainRender()
         case "held-setup":    T_HeldSetup()
         case "held-locked":   T_HeldLocked()
@@ -477,11 +480,12 @@ T_ImportNotices() {
     IniWrite(GEM, SettingsFile(), "Keys", "gemini")
     said := SK_ImportKeys()
     T_Eq(said, T_A(2, "", "both"), "start-up: the plain file and Sidekick's own copies in ONE notice, with one count - the key that was in both is one key")
-    T_Check(SK_ImportNotice["notice"] == said && SK_ImportNotice["link"] && !SK_ImportNotice["failed"] && SK_ImportNotice["paragraphs"].Length = 2,
-        "start-up: kept in parts for the providers window")
-    T_Eq(SK_ImportKeys(), said, "start-up: not seen yet, so the next start says it again, though there is nothing left to import")
-    SK_NoticeSeen()
-    T_Check(SK_ImportNotice = "" && SK_ImportKeys() = "", "start-up: once seen, the next start has nothing to say")
+    pending := SK_PendingNotice()
+    T_Check(pending["notice"] == said && pending["link"] && pending["linkAfter"] = 2 && !pending["failed"] && pending["paragraphs"].Length = 2 && pending["moved"],
+        "start-up: waiting in parts for a settings window, the link under the advice")
+    T_Eq(SK_ImportKeys(), said, "start-up: not seen yet, so it is still there, though there is nothing left to import")
+    SK_NoticeSeen(SK_PendingNotice())
+    T_Check(SK_PendingNotice() = "" && SK_ImportKeys() = "" && !FileExist(SK_MovedNoteFile()), "start-up: once seen, there is nothing to say and no note")
 }
 
 ; A file that is not a valid key file is never deleted.
@@ -861,12 +865,10 @@ T_NoBlankKey() {
 ; it, Models refuses, Save keeps the key, a pasted key replaces it, a save
 ; that fails is shown as one.
 T_Window() {
-    global SK_ImportNotice
     T_Reset()
     elsewhere := T_LockWithEntropy(K1)
     T_WriteLocked(Map("claude", elsewhere, "openai", SK_Lock(O1)))
     IniWrite(KEY_OLD, SettingsFile(), "Keys", "anthropic")
-    SK_ImportNotice := SK_Notice([SK_MovedPart("both", 2, "")], [])
     AI_ProvidersReload()
 
     PR_Build()
@@ -885,16 +887,35 @@ T_Window() {
     for hwnd, ctl in PR_Gui
         quiet := quiet && ctl.Type != "Link" && !InStr(ctl.Text, "stored more safely")
     T_Check(quiet, "window: the providers window itself no longer holds the import's notice")
-    said := SK_ImportNotice
-    PR_BuildKeyNotice(said)                 ; as OpenProviderSettings does, but not shown
+    ; The notice window, built as PR_OfferKeyNotice builds it, but not shown.
+    SK_RememberMoved(["claude", "gemini"], [], "")
+    said := SK_PendingNotice()
+    PR_BuildKeyNotice(said, PR_Gui)
     T_NoticeShown(said, "notice window")
-    T_Check(DllCall("GetWindow", "Ptr", PR_Notice.Hwnd, "UInt", 4, "Ptr") = PR_Gui.Hwnd, "notice window: owned by the providers window")
-    IniWrite("x", SettingsFile(), "Sidekick", "KeysMoved")
+    T_Check(DllCall("GetWindow", "Ptr", PR_Notice.Hwnd, "UInt", 4, "Ptr") = PR_Gui.Hwnd, "notice window: owned by the window it is shown over")
+    T_Check(FileExist(SK_MovedNoteFile()) != "", "notice window: while it is open the note is still there")
     PR_KeyNoticeDone()
-    T_Check(PR_Notice = "" && SK_ImportNotice = "" && IniRead(SettingsFile(), "Sidekick", "KeysMoved", "") = "",
-        "notice window: OK, Enter, Esc or the close box closes it, and the notice counts as seen")
+    T_Check(PR_Notice = "" && SK_PendingNotice() = "" && !FileExist(SK_MovedNoteFile()),
+        "notice window: OK, Enter, Esc or the close box closes it, and only then has the notice been seen")
     PR_KeyNoticeDone()
     T_Check(PR_Notice = "", "notice window: closing twice does nothing")
+
+    ; Never over another program: this window is not the one in front (it
+    ; is not even on screen), so nothing is shown and nothing is lost.
+    SK_RememberMoved(["claude"], [], "")
+    PR_OfferKeyNotice(PR_Gui)
+    T_Check(PR_Notice = "" && FileExist(SK_MovedNoteFile()) != "", "notice window: not offered over a window that is not in front; the note stays")
+
+    ; The window it is over goes, and the notice with it, unclosed: not seen.
+    under := Gui(, "a settings window")
+    PR_BuildKeyNotice(SK_PendingNotice(), under)
+    hwnd := PR_Notice.Hwnd
+    under.Destroy()
+    T_Check(!DllCall("IsWindow", "Ptr", hwnd) && FileExist(SK_MovedNoteFile()) != "" && SK_PendingNotice() != "",
+        "notice window: when the window under it closes it goes too, and has not been seen")
+    PR_OfferKeyNotice(PR_Gui)
+    T_Check(PR_Notice = "", "notice window: and the next settings window can offer it again")
+    SK_NoticeSeen(SK_PendingNotice())
 
     PR_Save()
     T_Check(InStr(PR_Status.Value, "Saved. ", true) = 1, "window: Save")
@@ -941,7 +962,6 @@ T_Window() {
     T_Eq(SK_NotSaved([], ["Gemini"]), "Your Gemini key could not be saved.", "not saved: a first key - no key was in use before, so that half is not said")
     T_Eq(SK_NotSaved([], ["Mistral", "Gemini"]), "Your Gemini and Mistral keys could not be saved.", "not saved: two first keys")
     PR_Close()
-    SK_ImportNotice := ""
 
     ; With nothing wrong, the status line says where keys are kept.
     IniWrite("anthropic", SettingsFile(), "AI", "Provider")
@@ -1013,9 +1033,9 @@ T_Timing() {
 }
 
 ; The notice window that is built now (PR_Notice): the heading in bold, each
-; paragraph whole in a box of its own, the link a real link to the Help page,
-; then OK - in that order from the top, nothing over anything else, nothing
-; cut off, no scroll bar.
+; paragraph whole in a box of its own, the link a real link to the Help page
+; directly under the advice, then OK - in that order from the top, nothing
+; over anything else, nothing cut off, no scroll bar.
 T_NoticeShown(said, name) {
     heading := "", boxes := [], link := "", ok := ""
     for hwnd, ctl in PR_Notice {
@@ -1039,6 +1059,7 @@ T_NoticeShown(said, name) {
     for hwnd, ctl in PR_Notice
         if (ctl.Type = "Text" && !ctl.Visible)
             ctl.GetPos(, , , &lineHeight)
+    linkPlaced := !said["link"]
     if whole {
         for box in boxes {
             box.GetPos(, &y, , &h)
@@ -1048,17 +1069,18 @@ T_NoticeShown(said, name) {
                   && (style & 0x800) && !(style & 0x200000)             ; read-only, no scroll bar
                   && h >= lines * lineHeight && y >= bottom
             bottom := y + h
+            if (said["link"] && link != "" && A_Index = said["linkAfter"]) {
+                link.GetPos(, &ly, , &lh)
+                linkPlaced := ly >= bottom && ly - bottom <= 10 && InStr(said["paragraphs"][A_Index], "at the provider.")
+                bottom := ly + lh
+            }
         }
     }
     T_Check(whole, name ": every paragraph is there, whole, in order, with room for all its lines and no scroll bar")
     if said["link"] {
         T_Check(link != "" && link.Text == '<a href="https://docs.supervertaler.com/api-keys#your-keys-were-moved">Why, and how to do it</a>',
             name ": the link is a real link, with the Help page's address")
-        if (link != "") {
-            link.GetPos(, &y, , &h)
-            T_Check(y >= bottom, name ": the link comes after the last paragraph")
-            bottom := y + h
-        }
+        T_Check(linkPlaced, name ": the link is directly under the advice, before whatever comes next")
     } else
         T_Check(link = "", name ": no link")
     okFine := false
@@ -1077,9 +1099,8 @@ T_IsBold(ctl) {
 }
 
 ; The longest notice there can be, in its own window, whole: it must fit the
-; height of every screen here. And the providers window has its height back.
+; height of every screen here.
 T_NoticeFits() {
-    global SK_ImportNotice
     T_Reset()
     long := "C:\Users\Acme Translations\SynologyDrive\Supervertaler\settings\api-keys.json"
     clash := 'Anthropic (written as "anthropic" and "claude"); xAI (written as "xai" and "grok")'
@@ -1092,18 +1113,16 @@ T_NoticeFits() {
               SK_NotMovedPart(long, "the Anthropic key did not read back from the locked key file")]
     longest := SK_Notice(parts, [long ".damaged-20261229-214134.json", long ".damaged-20261229-214135.json"])
     usual := SK_Notice([SK_MovedPart("data", 8, "")], [])
-    plainHeight := PR_BuildHeight("")
+    T_Eq(longest["linkAfter"], 2, "longest notice: one link, under the first advice")
     lowest := 100000
     Loop MonitorGetCount() {
         MonitorGetWorkArea(A_Index, , &top, , &bot)
         lowest := Min(lowest, bot - top)
     }
     scale := A_ScreenDPI / 96
+    owner := Gui(, "owner")
     for which, said in Map("longest notice", longest, "usual notice", usual) {
-        SK_ImportNotice := said
-        h := PR_Build()
-        T_Eq(h, plainHeight, which ": the providers window is as high as it is without a notice")
-        PR_BuildKeyNotice(said)
+        PR_BuildKeyNotice(said, owner)
         T_NoticeShown(said, which)
         PR_Notice.Show("Hide AutoSize")
         DetectHiddenWindows(true)
@@ -1115,90 +1134,117 @@ T_NoticeFits() {
         ; At 125% on a 1200-pixel-high screen the work area is 1140 px (912 at
         ; 100%), measured there earlier; that screen may not be connected now.
         T_Check(oh / scale <= 912, which ": and fits a screen 912 px high at 100% - the 1200-pixel screen at 125%")
-        SK_ImportNotice := said
-        PR_Close()
-        T_Check(PR_Notice = "" && SK_ImportNotice = "", which ": closing the providers window closes the notice with it, and it counts as seen")
+        PR_KeyNoticeDone()
     }
-}
-
-PR_BuildHeight(said) {
-    global SK_ImportNotice
-    SK_ImportNotice := said
-    h := PR_Build()
-    PR_Close()
-    return h
+    owner.Destroy()
 }
 
 ; "Your keys were moved" can only be said by the start that moved them, so it
-; is kept until the user has seen it. Problems are found again at each start.
+; is kept until the user has closed the notice: in a note beside the locked
+; file, which every Supervertaler product reads and writes. Problems are
+; found again at each start and are kept nowhere.
 T_Kept() {
-    global SK_ImportNotice
-    ini := SettingsFile()
+    note := SK_MovedNoteFile()
+    replacedA := " It replaced the Anthropic key saved on this computer with the one from the file."
     T_Reset()
+    T_Check(T_Dir(note) = T_Dir(SK_LockedFile()) && SubStr(note, -20) = "\api-keys.moved.json", "note: api-keys.moved.json, beside the locked file")
     T_WriteLocked(Map("claude", SK_Lock(K2)))
     T_WritePlain(Map("claude", K1, "openai", O1))
     first := SK_ImportKeys()
-    replacedA := " It replaced the Anthropic key saved on this computer with the one from the file."
-    T_Eq(first, T_A(2, replacedA), "kept: the start that moved the keys says so")
-    stored := IniRead(ini, "Sidekick", "KeysMoved", "")
-    T_Check(stored != "" && !InStr(stored, "`n") && !InStr(stored, K1, true) && !InStr(stored, O1, true),
-        "kept: settings.ini [Sidekick] KeysMoved holds one line - provider ids and names, no key")
-    SK_ImportNotice := ""                               ; Sidekick is closed, never having shown it
-    T_Eq(SK_ImportKeys(), first, "kept: the next start, with nothing to import, still has the notice, word for word")
+    T_Eq(first, T_A(2, replacedA), "note: the start that moved the keys has the notice")
+    text := FileExist(note) ? FileRead(note, "UTF-8-RAW") : ""
+    T_Check(InStr(text, '{"_comment":"Supervertaler: API keys were moved to the locked key file and the user has not been told yet. Provider ids only, never a key. Removed once a product has shown the notice.",', true) = 1
+         && InStr(text, '"providers":["claude","openai"],"replaced":["claude"],"damaged":null}', true),
+        "note: the fields Plugin Core writes - provider ids, the ids whose saved key was replaced, no damaged file")
+    T_Check(text != "" && !InStr(text, K1, true) && !InStr(text, O1, true) && !InStr(text, K2, true) && Ord(text) = 0x7B, "note: no key in it, and no byte-order mark")
+    T_Eq(T_Count(T_Dir(note) "\*.tmp"), 0, "note: no temporary file left beside it")
+    T_Restart()                                         ; Sidekick is closed, never having shown it
+    T_Eq(SK_ImportKeys(), first, "note: the next start, with nothing to import, still has the notice, word for word")
 
     ; Another start moves more, from Sidekick's own settings: one notice.
-    SK_ImportNotice := ""
-    IniWrite(GEM, ini, "Keys", "gemini")
-    IniWrite(K1, ini, "Keys", "anthropic")
-    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "both"), "kept: what a later start moves joins it - one notice, one count of providers")
-    SK_ImportNotice := ""
-    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "both"), "kept: and that is what is kept")
+    T_Restart()
+    IniWrite(GEM, SettingsFile(), "Keys", "gemini")
+    IniWrite(K1, SettingsFile(), "Keys", "anthropic")
+    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "both"), "note: what a later start moves joins it - one notice, one count of providers")
+    T_Check(InStr(FileRead(note, "UTF-8-RAW"), '"replaced":["claude"]', true), "note: and what was replaced earlier is still in it")
+    T_Restart()
+    T_Eq(SK_ImportKeys(), T_A(3, replacedA), "note: after a restart the count stands, but the note does not hold where a key was, so the words are Plugin Core's")
 
-    ; A problem found at the same start stands beside it and is not kept.
+    ; A problem found at a start stands beside it and is not kept.
     T_WriteText(SK_File(), "these are my keys")
-    SK_ImportNotice := ""
-    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "both") " " T_C(0, SK_File()), "kept: a problem at a later start comes after it, in the same notice")
-    T_Check(SK_ImportNotice["heading"] == "New: your API keys are now stored more safely." && SK_ImportNotice["failed"] && SK_ImportNotice["link"],
-        "kept: the first heading is the heading; the problem's heading is a paragraph")
-    SK_NoticeSeen()
-    T_Check(IniRead(ini, "Sidekick", "KeysMoved", "") = "" && SK_ImportNotice = "", "kept: seen - nothing is kept any more")
-    T_Eq(SK_ImportKeys(), T_C(0, SK_File()), "kept: the problem is found again at the next start, the moved keys are not mentioned again")
+    T_Restart()
+    T_Eq(SK_ImportKeys(), T_A(3, replacedA) " " T_C(0, SK_File()), "note: a problem at a later start comes after it, in the same notice")
+    pending := SK_PendingNotice()
+    T_Check(pending["heading"] == "New: your API keys are now stored more safely." && pending["failed"] && pending["link"] && pending["linkAfter"] = 2,
+        "note: the first heading is the heading; the problem's heading is a paragraph, after the link")
+    SK_NoticeSeen(pending)
+    T_Check(!FileExist(note) && SK_PendingNotice() = "", "note: seen - the note is gone, and the problem is not shown twice in one session")
+    T_Restart()
+    T_Eq(SK_ImportKeys(), T_C(0, SK_File()), "note: the problem is found again at the next start, the moved keys are not mentioned again")
+    T_Check(!FileExist(note), "note: a problem alone writes no note")
+
+    ; Another product moves keys while a notice about a problem is on screen:
+    ; closing that notice does not take the other's note with it, unseen.
+    pending := SK_PendingNotice()
+    SK_RememberMoved(["mistral"], [], "")
+    SK_NoticeSeen(pending)
+    T_Check(FileExist(note) != "" && SK_PendingNotice()["notice"] == T_A(1), "note: one written after the notice on screen was made is not removed by closing that notice")
+    ; Another product shows it first: Sidekick has nothing left to say.
+    FileDelete(note)
+    T_Eq(SK_PendingNotice(), "", "note: shown by another product meanwhile (the note is gone) - Sidekick does not show it again")
     FileDelete(SK_File())
-    SK_NoticeSeen()
-    T_Eq(SK_ImportKeys(), "", "kept: and with the problem gone there is nothing to say")
-    T_Check(IniRead(ini, "Sidekick", "KeysMoved", "") = "", "kept: a problem alone keeps nothing")
 
-    ; settings.ini cannot be written: the notice is still there this session.
+    ; Only Sidekick's own copies: its own words, for as long as it runs.
     T_Reset()
-    T_WritePlain(Map("claude", K1))
-    FileSetAttrib("+R", ini)
-    try {
-        said := SK_ImportKeys()
-        T_Check(said == T_A(1) && SK_ImportNotice != "" && !FileExist(SK_File()) && T_LockedUnlocks("claude", K1),
-            "kept: settings.ini read-only - the keys are moved and the notice is there for this session")
-        T_Check(InStr(T_LogText(), "could not be kept for the next start"), "kept: and the log says it could not be kept")
-    } finally
-        FileSetAttrib("-R", ini)
+    IniWrite(GEM, SettingsFile(), "Keys", "gemini")
+    T_Eq(SK_ImportKeys(), T_A(1, "", "own"), "note: Sidekick's own copies alone - 'in Sidekick's own folder'")
+    T_Check(InStr(FileRead(note, "UTF-8-RAW"), '"providers":["gemini"],"replaced":[],"damaged":null}', true), "note: and they are in the same note")
 
-    ; Seen, but settings.ini cannot be changed: shown once more, not lost.
+    ; The note cannot be written (something else has its name): the notice
+    ; is there for this session, and seen is seen.
+    T_Reset()
+    DirCreate(note)
+    try {
+        T_WritePlain(Map("claude", K1))
+        said := SK_ImportKeys()
+        T_Check(said == T_A(1) && !FileExist(SK_File()) && T_LockedUnlocks("claude", K1), "note: it cannot be written - the keys are moved all the same, and the notice is there for this session")
+        T_Check(InStr(T_LogText(), "could not be kept for later"), "note: and the log says it could not be kept")
+        SK_NoticeSeen(SK_PendingNotice())
+        T_Eq(SK_PendingNotice(), "", "note: seen in that session, it is not shown again")
+    } finally
+        DirDelete(note)
+
+    ; Seen, but the note cannot be removed: shown once more, not lost.
     T_Reset()
     T_WritePlain(Map("claude", K1))
     said := SK_ImportKeys()
-    FileSetAttrib("+R", ini)
-    try
-        SK_NoticeSeen()
-    finally
-        FileSetAttrib("-R", ini)
-    T_Check(SK_ImportNotice = "", "kept: seen with settings.ini read-only - gone for this session")
-    T_Eq(SK_ImportKeys(), said, "kept: and shown once more after the next start")
-    SK_NoticeSeen()
+    FileSetAttrib("+R", note)
+    try {
+        SK_NoticeSeen(SK_PendingNotice())
+        T_Check(SK_PendingNotice()["notice"] == said && InStr(T_LogText(), "will be shown once more"), "note: it cannot be removed - shown once more, and logged")
+    } finally
+        FileSetAttrib("-R", note)
+    SK_NoticeSeen(SK_PendingNotice())
+    T_Check(!FileExist(note), "note: and removed the next time")
 
-    ; What is kept was edited by hand into nonsense: no notice, no error.
+    ; A note that is nonsense: no notice, no error, and the next move
+    ; replaces it.
     T_Reset()
-    for junk in ["nonsense", "{", "[1,2]", '{"ids": "claude"}', '{"ids": [1, {"a": 2}], "data": 1}'] {
-        IniWrite(junk, ini, "Sidekick", "KeysMoved")
-        T_Eq(SK_ImportKeys(), "", "kept: nonsense in KeysMoved " T_Show(junk) " is no notice and no error")
+    for junk in ["nonsense", "{", "[1,2]", '{"providers": "claude"}', '{"providers": [1, {"a": 2}, "  "], "replaced": 3}', '{"providers": []}', ""] {
+        T_WriteText(note, junk)
+        T_Eq(SK_PendingNotice(), "", "note: nonsense in it " T_Show(junk) " is no notice and no error")
     }
+    T_WritePlain(Map("claude", K1))
+    T_Eq(SK_ImportKeys(), T_A(1), "note: and the next move writes a good one over it")
+
+    ; A note as Plugin Core writes it, spaces and all.
+    T_Reset()
+    T_WriteText(note, '{"_comment": "x", "providers": ["claude", "openai", "Claude"], "replaced": ["claude"], "damaged": null}')
+    T_Eq(SK_PendingNotice()["notice"], T_A(2, replacedA), "note: one written elsewhere is read - each provider once, whatever its case")
+    aside := "C:\\Users\\Acme\\AppData\\Roaming\\Supervertaler\\api-keys.locked.json.damaged-20261229-214134.json"
+    T_WriteText(note, '{"providers": ["deepl"], "replaced": [], "damaged": "' aside '"}')
+    T_Eq(SK_PendingNotice()["notice"], T_A(1) " " T_M6(StrReplace(aside, "\\", "\")), "note: a damaged locked file set aside on the way is named last")
+    SK_NoticeSeen(SK_PendingNotice())
 }
 
 ; ---------------------------------------------------------------------------
@@ -1287,12 +1333,39 @@ T_Messages() {
 ; what the locked file then unlocks to, for the runner to compare.
 T_Notices() {
     r := SK_ImportPlain()
-    out := "notice`t" r["notice"] "`nfailed`t" r["failed"] "`nimported`t" r["imported"] "`nplain`t" (FileExist(SK_File()) ? 1 : 0) "`n"
-    out .= "heading`t" r["heading"] "`nlinktext`t" (r["link"] ? SK_KeysMovedLinkText : "") "`nlinkurl`t" (r["link"] ? SK_KeysMovedUrl : "") "`n"
+    T_WriteTold(r, "notice`t" r["notice"] "`nfailed`t" r["failed"] "`nimported`t" r["imported"] "`nplain`t" (FileExist(SK_File()) ? 1 : 0) "`n")
+    T_Check(true, "notices: an import, written down for comparison")
+}
+
+T_WriteTold(r, out) {
+    out .= "heading`t" r["heading"] "`nlinktext`t" (r["link"] ? SK_KeysMovedLinkText : "") "`nlinkurl`t" (r["link"] ? SK_KeysMovedUrl : "")
+         . "`nlinkafter`t" r["linkAfter"] "`n"
     for text in r["paragraphs"]
         out .= "paragraph" A_Index "`t" text "`n"
     FileAppend(out, T_Root "\sidekick-notice.txt", "UTF-8-RAW")
-    T_Check(true, "notices: an import, written down for comparison")
+}
+
+; The shared note, between this process and Plugin Core in the runner.
+; note-show: what Sidekick would show now, written down; nothing changes.
+T_NoteShow() {
+    said := SK_PendingNotice()
+    if (said != "")
+        T_WriteTold(said, "notice`t" said["notice"] "`nfailed`t" said["failed"] "`nimported`t" SK_MovedNote()["providers"].Length "`n")
+    T_Check(true, "note: what Sidekick would show, written down for comparison")
+}
+
+; note-seen: the user closes Sidekick's notice.
+T_NoteSeen() {
+    said := SK_PendingNotice()
+    T_Check(said != "" && said["moved"], "note: Sidekick has the notice to show")
+    SK_NoticeSeen(said)
+}
+
+; note-own: Sidekick moves a key out of its own settings.
+T_NoteOwn() {
+    IniWrite(GEM, SettingsFile(), "Keys", "gemini")
+    SK_ImportKeys()
+    T_Check(T_LockedUnlocks("gemini", GEM) && IniRead(SettingsFile(), "Keys", "gemini", "?") = "", "note: Sidekick's own copy of a key is moved")
 }
 
 ; The runner has put a plain file in place; Sidekick saves beside it, as core
@@ -1393,7 +1466,7 @@ T_Acl() {
     iniBefore := T_Bytes(SettingsFile()), legacyBefore := T_Bytes(A_ScriptDir "\ChatGptAPI.ini")
     T_Eq(SK_Find("anthropic")["status"], "present", "read-back fails: the key is present to use, by way of the plain file")
     said := SK_ImportKeys()
-    T_Check(InStr(said, "Your API keys could not be moved to safer storage.") = 1 && SK_ImportNotice["failed"] && !SK_ImportNotice["link"], "read-back fails: the whole start-up import says it failed, with no advice and no link")
+    T_Check(InStr(said, "Your API keys could not be moved to safer storage.") = 1 && SK_PendingNotice()["failed"] && !SK_PendingNotice()["link"] && !FileExist(SK_MovedNoteFile()), "read-back fails: the whole start-up import says it failed, with no advice and no link")
     r := SK_ImportOwn()
     T_Check(r["failed"], "read-back fails: Sidekick's own copies are not imported")
     T_Check(T_SameBytes(iniBefore, T_Bytes(SettingsFile())), "read-back fails: settings.ini [Keys] is as it was, byte for byte - a key read by fallback is not a locked key")
@@ -1525,10 +1598,18 @@ T_Engine(id) {
 ; Back to nothing: no key files, a settings.ini with the debug log on. Locked
 ; files and set-aside copies are moved to scan\, where the runner checks that
 ; no key text is in any of them.
+; Sidekick is closed and started again: what a session knows is gone.
+T_Restart() {
+    global SK_ImportProblems, SK_MovedUnsaved, SK_MovedHere
+    SK_ImportProblems := "", SK_MovedUnsaved := ""
+    SK_MovedHere := Map("data", SK_NewMap(), "own", SK_NewMap())
+}
+
 T_Reset() {
-    global SK_ImportNotice, SK_Debug
+    global SK_Debug
     static n := 0
-    SK_ImportNotice := ""
+    T_Restart()
+    try DirDelete(SK_MovedNoteFile())
     Loop Files, T_Dir(SK_File()) "\*" {
         try FileSetAttrib("-R", A_LoopFileFullPath)
         FileDelete(A_LoopFileFullPath)

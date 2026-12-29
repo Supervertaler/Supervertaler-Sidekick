@@ -25,9 +25,11 @@ guesswork.
   an old `ChatGptAPI.ini`. It checks that each key reads back from the locked
   file, and only then removes the plain copy: the key file is deleted, the
   `[Keys]` entries are blanked, and `ChatGptAPI.ini` is deleted if it holds
-  nothing else. The next time you open **Settings → AI providers & keys…**,
-  a small window says so once: "New: your API keys are now stored more
-  safely.", with how many keys were moved. If the folder a key was in has ever
+  nothing else. The first time you then open one of Sidekick's settings
+  windows (AI providers & keys, the Library Editor, Text expansion, Hotkeys or
+  About), a small window says so once: "New: your API keys are now stored more
+  safely.", with how many keys were moved. If another Supervertaler product
+  has already told you, Sidekick does not say it again. If the folder a key was in has ever
   been synced, shared or copied elsewhere, it is worth replacing that key at
   the provider; the window links to the Help page that explains why and how.
 - **A file that is not a valid key file is never deleted.** Nor is one that

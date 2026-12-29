@@ -280,6 +280,35 @@ function Lock-WithEntropy([string]$key) {
 # An exception as its type, code and message. A parser may quote the text it
 # stopped at, so anything shaped like a key is masked (the scratch folder's
 # name, which looks like one, is shortened first) and the message cut short.
+# What Plugin Core says (an import's result, or its pending notice) and what
+# Sidekick says in a phase, in one shape, to compare word for word: heading,
+# each paragraph, link text, address, and the paragraph the link follows
+# (counted from 1; 0 for no link).
+function Get-CoreTold($r) {
+    if ($null -eq $r) { return $null }
+    $after = if ($r.GetType().GetProperty('LinkAfterParagraph')) { [int]$r.LinkAfterParagraph + 1 } else { -1 }
+    @{ Notice = [string]$r.Notice; Failed = [bool]$r.Failed; Imported = [int]$r.Imported; LinkAfter = $after
+       Parts = (@([string]$r.Heading) + @($r.Paragraphs) + @([string]$r.LinkText, [string]$r.LinkUrl)) -join "`n" }
+}
+
+function Get-SidekickTold([string]$exe, [string]$phase) {
+    $mine = Join-Path $root 'sidekick-notice.txt'
+    Remove-Item -LiteralPath $mine -ErrorAction SilentlyContinue
+    Invoke-Phase $exe $phase
+    if (-not (Test-Path -LiteralPath $mine)) { return $null }
+    $got = @{}
+    foreach ($l in [IO.File]::ReadAllLines($mine, $utf8)) { $f = $l.Split("`t", 2); $got[$f[0]] = $f[1] }
+    Remove-Item -LiteralPath $mine -ErrorAction SilentlyContinue
+    $paras = @($got.Keys | Where-Object { $_ -like 'paragraph*' } | Sort-Object { [int]$_.Substring(9) } | ForEach-Object { $got[$_] })
+    @{ Notice = [string]$got['notice']; Failed = ($got['failed'] -eq '1'); Imported = [int]$got['imported']; LinkAfter = [int]$got['linkafter']
+       Parts = (@([string]$got['heading']) + $paras + @([string]$got['linktext'], [string]$got['linkurl'])) -join "`n" }
+}
+
+function Same-Told($a, $b) {
+    ($null -ne $a) -and ($null -ne $b) -and ($a.Notice -ceq $b.Notice) -and ($a.Parts -ceq $b.Parts) -and
+    ($a.Imported -eq $b.Imported) -and ($a.Failed -eq $b.Failed) -and ($a.LinkAfter -lt 0 -or $b.LinkAfter -lt 0 -or $a.LinkAfter -eq $b.LinkAfter)
+}
+
 function Get-Why($e) {
     while ($e -is [Management.Automation.MethodInvocationException] -and $e.InnerException) { $e = $e.InnerException }
     $msg = (($e.Message.Replace($root, '<scratch>') -creplace 'sk-[\w-]*', 'sk-...') -replace '\s+', ' ').Trim()
@@ -415,27 +444,18 @@ foreach ($exe in $exes) {
                 if ($scene.ReadOnly) { (Get-Item -LiteralPath $plainPath).IsReadOnly = $true }
                 if ($who -eq 'core') {
                     $r = $store::ImportPlainFile()
-                    $told[$who] = @{ Notice = [string]$r.Notice; Failed = [bool]$r.Failed; Imported = [int]$r.Imported
-                        Parts = (@([string]$r.Heading) + @($r.Paragraphs) + @([string]$r.LinkText, [string]$r.LinkUrl)) -join "`n" }
+                    $told[$who] = Get-CoreTold $r
                 } else {
-                    $mine = Join-Path $root 'sidekick-notice.txt'
-                    Remove-Item -LiteralPath $mine -ErrorAction SilentlyContinue
-                    Invoke-Phase $exe 'notices'
-                    $got = @{}
-                    if (Test-Path -LiteralPath $mine) { foreach ($l in [IO.File]::ReadAllLines($mine, $utf8)) { $f = $l.Split("`t", 2); $got[$f[0]] = $f[1] } }
-                    $paras = @($got.Keys | Where-Object { $_ -like 'paragraph*' } | Sort-Object { [int]$_.Substring(9) } | ForEach-Object { $got[$_] })
-                    $told[$who] = @{ Notice = [string]$got['notice']; Failed = ($got['failed'] -eq '1'); Imported = [int]$got['imported']
-                        Parts = (@([string]$got['heading']) + $paras + @([string]$got['linktext'], [string]$got['linkurl'])) -join "`n" }
-                    Remove-Item -LiteralPath $mine -ErrorAction SilentlyContinue
+                    $told[$who] = Get-SidekickTold $exe 'notices'
                 }
                 $told[$who].PlainLeft = Test-Path -LiteralPath $plainPath
                 $told[$who].Keys = Read-Locked
             }
             $same = ($told.core.Notice -ceq $told.sidekick.Notice) -and ($told.core.Failed -eq $told.sidekick.Failed) -and
                     ($told.core.Imported -eq $told.sidekick.Imported) -and ($told.core.PlainLeft -eq $told.sidekick.PlainLeft) -and
-                    ($told.core.Parts -ceq $told.sidekick.Parts) -and
+                    (Same-Told $told.core $told.sidekick) -and
                     (Same-Keys $told.core.Keys $told.sidekick.Keys)
-            Check $same "[$bits] import, as core does it: $($scene.Name) - the same heading, paragraphs and link word for word, the same outcome, the same keys locked"
+            Check $same "[$bits] import, as core does it: $($scene.Name) - the same heading, paragraphs, link and place for the link word for word, the same outcome, the same keys locked"
             if (-not $same) {
                 Write-Host "      core:     failed=$($told.core.Failed) imported=$($told.core.Imported) plain left=$($told.core.PlainLeft) | $($told.core.Notice)"
                 Write-Host "      sidekick: failed=$($told.sidekick.Failed) imported=$($told.sidekick.Imported) plain left=$($told.sidekick.PlainLeft) | $($told.sidekick.Notice)"
@@ -444,6 +464,67 @@ foreach ($exe in $exes) {
             }
         }
         Clear-KeyFiles
+
+        # The note that keeps "your keys were moved" until a product has shown
+        # it: one file for Plugin Core and Sidekick, read and written by both.
+        if ($store.GetMethod('PendingMovedNotice')) {
+            $notePath = Join-Path (Split-Path $lockedPath) 'api-keys.moved.json'
+            $two = "{`"claude`": `"$K2`", `"openai`": `"$O1`"}"
+
+            # Core moves the keys; Sidekick shows the notice; core then has none.
+            Write-Locked @{ claude = $K1 }
+            [IO.File]::WriteAllText($plainPath, $two, $utf8)
+            $r = $store::ImportPlainFile()
+            $coreNote = if (Test-Path -LiteralPath $notePath) { $json.DeserializeObject([IO.File]::ReadAllText($notePath, $utf8)) } else { $null }
+            $core = Get-CoreTold ($store::PendingMovedNotice())
+            $mine = Get-SidekickTold $exe 'note-show'
+            Check ((-not $r.Failed) -and (Same-Told $core $mine) -and $core.Imported -eq 2 -and $core.Notice.Contains('It replaced the Anthropic key')) "[$bits] note: core moves two keys - Sidekick would show the notice core has kept, word for word, link and all"
+            Invoke-Phase $exe 'note-seen'
+            Check ((-not (Test-Path -LiteralPath $notePath)) -and ($null -eq $store::PendingMovedNotice())) "[$bits] note: closed in Sidekick, it is gone - core has nothing left to show"
+            Clear-KeyFiles
+
+            # Sidekick moves the keys; core shows the notice; Sidekick then has none.
+            Write-Locked @{ claude = $K1 }
+            [IO.File]::WriteAllText($plainPath, $two, $utf8)
+            $said = Get-SidekickTold $exe 'notices'
+            $skNote = if (Test-Path -LiteralPath $notePath) { $json.DeserializeObject([IO.File]::ReadAllText($notePath, $utf8)) } else { $null }
+            $core = Get-CoreTold ($store::PendingMovedNotice())
+            Check ((Same-Told $core $said) -and $core.Imported -eq 2) "[$bits] note: Sidekick moves two keys - core's pending notice is what Sidekick said, word for word"
+            $sameNote = ($null -ne $coreNote) -and ($null -ne $skNote) -and
+                        ((@($coreNote.Keys | Sort-Object) -join ',') -ceq (@($skNote.Keys | Sort-Object) -join ',')) -and
+                        ((@($coreNote['providers'] | Sort-Object) -join ',') -ceq (@($skNote['providers'] | Sort-Object) -join ',')) -and
+                        ((@($coreNote['replaced']) -join ',') -ceq (@($skNote['replaced']) -join ',')) -and
+                        ($coreNote['_comment'] -ceq $skNote['_comment']) -and ($null -eq $coreNote['damaged']) -and ($null -eq $skNote['damaged'])
+            Check $sameNote "[$bits] note: the file Sidekick writes has the fields and values of the one core writes for the same move"
+            $store::MovedNoticeSeen()
+            Check ((-not (Test-Path -LiteralPath $notePath)) -and ($null -eq (Get-SidekickTold $exe 'note-show'))) "[$bits] note: shown by core, it is gone - Sidekick has nothing left to show"
+            Clear-KeyFiles
+
+            # One after the other, before anyone has seen it: one notice, one count.
+            [IO.File]::WriteAllText($plainPath, "{`"claude`": `"$K1`"}", $utf8)
+            [void]$store::ImportPlainFile()
+            [IO.File]::WriteAllText($plainPath, "{`"openai`": `"$O1`", `"deepl`": `"$DL`"}", $utf8)
+            $said = Get-SidekickTold $exe 'notices'
+            $core = Get-CoreTold ($store::PendingMovedNotice())
+            $mine = Get-SidekickTold $exe 'note-show'
+            Check ((Same-Told $core $mine) -and $core.Imported -eq 3 -and $said.Imported -eq 2) "[$bits] note: core moves one key, then Sidekick two - both show one notice for three"
+            [IO.File]::WriteAllText($plainPath, "{`"gemini`": `"$GEM`", `"claude`": `"$K1`"}", $utf8)
+            [void]$store::ImportPlainFile()
+            $core = Get-CoreTold ($store::PendingMovedNotice())
+            $mine = Get-SidekickTold $exe 'note-show'
+            Check ((Same-Told $core $mine) -and $core.Imported -eq 4) "[$bits] note: core moves one more and one again - one notice for four, each provider once"
+            Clear-KeyFiles
+
+            # Sidekick's own copies join the same note; core counts them.
+            [IO.File]::WriteAllText($plainPath, "{`"claude`": `"$K1`"}", $utf8)
+            [void]$store::ImportPlainFile()
+            Invoke-Phase $exe 'note-own'
+            $core = Get-CoreTold ($store::PendingMovedNotice())
+            $mine = Get-SidekickTold $exe 'note-show'
+            Check ((Same-Told $core $mine) -and $core.Imported -eq 2) "[$bits] note: a key moved out of Sidekick's own settings joins it - core shows one notice for two"
+            $store::MovedNoticeSeen()
+            Clear-KeyFiles
+        } else { Write-Host "SKIP  [$bits] note: this build of Plugin Core has no PendingMovedNotice" }
 
         # A save beside a plain file: what is left of the plain file, byte for byte.
         $beside = "{`r`n  `"_comment`": `"mine`",`r`n  `"claude`": `"$K1`",`r`n  `"DeepL`": `"$DL`",`r`n  `"openai`": `"$O1`"`r`n}`r`n"

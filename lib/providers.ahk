@@ -23,6 +23,7 @@ global PR_Rows     := Map()    ; engine id -> Map of that row's controls
 global PR_Status   := ""
 global PR_Notice := ""        ; the small window with the start-up import's notice, while it is open
 global PR_NoticeLink := ""    ; the Help link in it, if it has one
+global PR_NoticeSaid := ""    ; what it says (SK_PendingNotice), for SK_NoticeSeen
 global PR_ShowKeys := ""
 global PR_Ollama   := ""
 global PR_Custom   := ""
@@ -131,15 +132,38 @@ OpenProviderSettings(*) {
 
     if (PR_Gui != "") {
         PR_Gui.Show()
+        PR_OfferKeyNotice(PR_Gui)
         return
     }
     h := PR_Build()             ; first: it is what creates PR_Gui
     PR_Gui.Show("w700 h" h)
+    PR_OfferKeyNotice(PR_Gui)
+}
 
-    ; What the start-up import did or could not do: said here, the first
-    ; time this window is opened, never at start-up or over other work.
-    if (SK_ImportNotice != "")
-        PR_BuildKeyNotice(SK_ImportNotice).Show("AutoSize")
+; What the import did or could not do (SK_PendingNotice) is said in a small
+; window over the first Sidekick settings window the user opens: this one,
+; the Library Editor, Text expansion, Hotkeys or About. Never at start-up,
+; never over the windows one works in (the backtick window, the palette, the
+; clipboard, an AI answer), and never over another program: only when the
+; window just opened is the one in front. Seen is when the user closes it.
+PR_OfferKeyNotice(owner) {
+    global PR_Notice, PR_NoticeLink
+    try {
+        if (PR_Notice != "") {
+            alive := false
+            try alive := DllCall("IsWindow", "Ptr", PR_Notice.Hwnd)
+            if alive
+                return
+            ; It went with the window it was over, unclosed: not seen yet.
+            PR_Notice := "", PR_NoticeLink := ""
+        }
+        said := SK_PendingNotice()
+        if (said = "" || !WinActive("ahk_id " owner.Hwnd))
+            return
+        PR_BuildKeyNotice(said, owner).Show("AutoSize")
+    } catch Error as e {
+        SK_Log("The notice about API keys could not be shown: " e.Message)
+    }
 }
 
 ; Builds the window without showing it, and returns the height it needs.
@@ -271,16 +295,18 @@ PR_Build() {
 
 ; The start-up import's notice (SK_Notice) in a small window of its own,
 ; whole and without scrolling: its heading in bold, every paragraph, the Help
-; link when keys were moved out of a readable file, and OK. Built but not
-; shown; OpenProviderSettings shows it. Owned by the providers window.
+; link under the advice when keys were moved out of a readable file, and OK.
+; Built but not shown; PR_OfferKeyNotice shows it. Owned by the window it is
+; shown over.
 ;
 ; The paragraphs are read-only edit boxes without a border, not text
 ; controls: a path longer than the window is wide is then wrapped, not cut
 ; off, and can be selected and copied.
-PR_BuildKeyNotice(said) {
-    global PR_Gui, PR_Notice, PR_NoticeLink
+PR_BuildKeyNotice(said, owner) {
+    global PR_Notice, PR_NoticeLink, PR_NoticeSaid
     width := 460
-    PR_Notice := Gui("+Owner" PR_Gui.Hwnd " -MinimizeBox -MaximizeBox", "Supervertaler Sidekick – API keys")
+    PR_NoticeSaid := said
+    PR_Notice := Gui("+Owner" owner.Hwnd " -MinimizeBox -MaximizeBox", "Supervertaler Sidekick – API keys")
     PR_Notice.SetFont("s9", "Segoe UI")
     PR_Notice.MarginX := 16, PR_Notice.MarginY := 14
     PR_Notice.OnEvent("Close", PR_KeyNoticeDone)
@@ -294,33 +320,37 @@ PR_BuildKeyNotice(said) {
         PR_Notice.SetFont("s9 Norm")
         at := "xm y+10"
     }
+    ; A SysLink with no Click handler opens its address in the browser, and
+    ; leaves this window open.
+    PR_NoticeLink := ""
     for text in said["paragraphs"] {
         box := PR_Notice.Add("Edit", at " w" width " r1 Multi ReadOnly -E0x200 -VScroll -WantReturn -TabStop", text)
         box.Move(, , , SendMessage(0xBA, 0, 0, box) * lineHeight)      ; EM_GETLINECOUNT
         box.GetPos(, &by, , &bh)
         at := "xm y" (by + bh + 10)
+        if (said["link"] && A_Index = said["linkAfter"]) {
+            PR_NoticeLink := PR_Notice.Add("Link", "xm y" (by + bh + 4) " w" width,
+                '<a href="' SK_KeysMovedUrl '">' SK_KeysMovedLinkText '</a>')
+            PR_NoticeLink.GetPos(, &ly, , &lh)
+            at := "xm y" (ly + lh + 10)
+        }
     }
-    ; A SysLink with no Click handler opens its address in the browser, and
-    ; leaves this window open.
-    PR_NoticeLink := ""
-    if said["link"]
-        PR_NoticeLink := PR_Notice.Add("Link", at " w" width,
-            '<a href="' SK_KeysMovedUrl '">' SK_KeysMovedLinkText '</a>')
-    ok := PR_Notice.Add("Button", "x" (16 + width - 80) " y+14 w80 h26 Default", "OK")
+    ok := PR_Notice.Add("Button", "x" (16 + width - 80) " " StrReplace(at, "xm ") " w80 h26 Default", "OK")
     ok.OnEvent("Click", PR_KeyNoticeDone)
     ok.Focus()
     return PR_Notice
 }
 
-; OK, Enter, Esc, the close box, or the providers window closing under it:
-; the notice has been on screen, so it is not shown again.
+; OK, Enter, Esc or the close box: the user has closed the notice, so it is
+; not shown again, here or in another Supervertaler product.
 PR_KeyNoticeDone(*) {
-    global PR_Notice, PR_NoticeLink
+    global PR_Notice, PR_NoticeLink, PR_NoticeSaid
     if (PR_Notice = "")
         return
     try PR_Notice.Destroy()
-    PR_Notice := "", PR_NoticeLink := ""
-    SK_NoticeSeen()
+    said := PR_NoticeSaid
+    PR_Notice := "", PR_NoticeLink := "", PR_NoticeSaid := ""
+    SK_NoticeSeen(said)
 }
 
 ; ---------------------------------------------------------------------------
@@ -949,7 +979,6 @@ PR_Save() {
 PR_Close(*) {
     global PR_Gui, PR_Rows, PR_AllModels, PR_Fetched
     global PR_AIUse, PR_AIModel, PR_AIIds
-    PR_KeyNoticeDone()          ; an owned window goes with its owner
     try PR_Gui.Destroy()
     PR_Gui := ""
     PR_Rows := Map()
