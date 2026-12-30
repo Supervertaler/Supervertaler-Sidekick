@@ -1206,7 +1206,7 @@ T_Kept() {
     T_Check(InStr(FileRead(note, "UTF-8-RAW"), '"providers":["gemini"],"replaced":[],"places":["sidekick"],"damaged":null}', true), "note: and they are in the same note, with the place")
     T_Restart()
     T_Eq(SK_ImportKeys(), T_A(1, "", "sidekick"), "note: and after a restart it still says 'in Sidekick's own folder'")
-    T_Eq(SK_PendingNotice()["notice"], "New: your API key is now stored more safely. Until now it was also kept as readable text in Sidekick's own folder. It is now kept only on this computer, locked to your Windows sign-in. Your key was moved and the old copy was removed. Nothing changes in how you work. If that folder has ever been synced, shared or copied to another computer or a cloud service, the old copy may still exist there, so it is worth replacing that key at the provider.",
+    T_Eq(SK_PendingNotice()["notice"], "New: your API key is now stored more safely. Until now it was also kept as readable text in Sidekick's own folder. It is now kept only on this computer, encrypted and locked to your Windows sign-in. Your key was moved and the old copy was removed. Nothing changes in how you work. If that folder has ever been synced, shared or copied to another computer or a cloud service, the old copy may still exist there, so it is worth replacing that key at the provider.",
         "note: one key from Sidekick's folder, to the letter")
 
     ; The note cannot be written (something else has its name): the notice
@@ -1278,13 +1278,13 @@ T_Places() {
     ; To the letter, apart from the helper above.
     T_WriteText(note, '{' three ', "places": ["memoq"], "damaged": null}')
     said := SK_PendingNotice()
-    T_Eq(said["notice"], "New: your API keys are now stored more safely. Until now they were also kept as readable text in the settings of Supervertaler for memoQ on this computer. They are now kept only on this computer, locked to your Windows sign-in. Your 3 keys were moved and the old copies were removed. Nothing changes in how you work.",
+    T_Eq(said["notice"], "New: your API keys are now stored more safely. Until now they were also kept as readable text in the settings of Supervertaler for memoQ on this computer. They are now kept only on this computer, encrypted and locked to your Windows sign-in. Your 3 keys were moved and the old copies were removed. Nothing changes in how you work.",
         "places: memoQ's settings only, to the letter - nothing about replacing keys")
     PR_BuildKeyNotice(said)
     T_NoticeShown(said, "notice without advice")
     PR_KeyNoticeDone()
     T_WriteText(note, '{' three ', "places": ["sidekick", "data", "memoq"], "damaged": null}')
-    T_Eq(SK_PendingNotice()["notice"], "New: your API keys are now stored more safely. Until now they were also kept as readable text in your Supervertaler data folder, in Sidekick's own folder and in the settings of Supervertaler for memoQ on this computer. They are now kept only on this computer, locked to your Windows sign-in. Your 3 keys were moved and the old copies were removed. Nothing changes in how you work. If either folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there, so it is worth replacing those keys at the provider.",
+    T_Eq(SK_PendingNotice()["notice"], "New: your API keys are now stored more safely. Until now they were also kept as readable text in your Supervertaler data folder, in Sidekick's own folder and in the settings of Supervertaler for memoQ on this computer. They are now kept only on this computer, encrypted and locked to your Windows sign-in. Your 3 keys were moved and the old copies were removed. Nothing changes in how you work. If either folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there, so it is worth replacing those keys at the provider.",
         "places: all three, to the letter")
     T_WriteText(note, '{' three ', "places": ["memoq", "sidekick"], "damaged": null}')
     T_Check(InStr(SK_PendingNotice()["notice"], "in Sidekick's own folder and in the settings of Supervertaler for memoQ on this computer. ", true)
@@ -1732,8 +1732,8 @@ T_A(n, said := "", where := "shared") {
                  "DSM", "in your Supervertaler data folder, in Sidekick's own folder and in the settings of Supervertaler for memoQ on this computer")[T_Where(where)]
     gone := where = "shared" ? "the old file was removed" : n = 1 ? "the old copy was removed" : "the old copies were removed"
     advice := T_Advice(n = 1, where)
-    return (n = 1 ? "New: your API key is now stored more safely. Until now it was also kept as readable text " place ". It is now kept only on this computer, locked to your Windows sign-in. Your key was moved"
-                  : "New: your API keys are now stored more safely. Until now they were also kept as readable text " place ". They are now kept only on this computer, locked to your Windows sign-in. Your " n " keys were moved")
+    return (n = 1 ? "New: your API key is now stored more safely. Until now it was also kept as readable text " place ". It is now kept only on this computer, encrypted and locked to your Windows sign-in. Your key was moved"
+                  : "New: your API keys are now stored more safely. Until now they were also kept as readable text " place ". They are now kept only on this computer, encrypted and locked to your Windows sign-in. Your " n " keys were moved")
          . " and " gone ". Nothing changes in how you work." said (advice = "" ? "" : " " advice)
 }
 T_B(n, path, why, said := "") {

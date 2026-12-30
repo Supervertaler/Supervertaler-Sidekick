@@ -1420,8 +1420,8 @@ SK_MovedPart(places, n, said) {
     removed := (places.Length = 1 && places[1] = "shared") ? "the old file was removed"
              : one ? "the old copy was removed" : "the old copies were removed"
     body := one
-        ? "Until now it was also kept as readable text " place ". It is now kept only on this computer, locked to your Windows sign-in. Your key was moved"
-        : "Until now they were also kept as readable text " place ". They are now kept only on this computer, locked to your Windows sign-in. Your " n " keys were moved"
+        ? "Until now it was also kept as readable text " place ". It is now kept only on this computer, encrypted and locked to your Windows sign-in. Your key was moved"
+        : "Until now they were also kept as readable text " place ". They are now kept only on this computer, encrypted and locked to your Windows sign-in. Your " n " keys were moved"
     body .= " and " removed ". Nothing changes in how you work." said
     part := SK_Part(false,
         one ? "New: your API key is now stored more safely." : "New: your API keys are now stored more safely.",
