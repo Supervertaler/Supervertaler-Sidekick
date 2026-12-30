@@ -28,7 +28,8 @@ guesswork.
   nothing else. The first time you then open one of Sidekick's settings
   windows (AI providers & keys, the Library Editor, Text expansion, Hotkeys or
   About), a small window says so once: "New: your API keys are now stored more
-  safely.", with how many keys were moved. Until you have read it, the tray
+  safely.", with how many keys were moved and where they had been kept (your
+  data folder, Sidekick's own folder, or both). Until you have read it, the tray
   icon's menu also starts with "Your API keys were moved – read more…". If
   another Supervertaler product has already told you, Sidekick does not say it
   again. If the folder a key was in has ever

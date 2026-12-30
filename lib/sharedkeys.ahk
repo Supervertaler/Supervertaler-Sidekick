@@ -66,10 +66,11 @@ global SK_ImportProblems := ""
 ; could not be written: kept for this session, so that it is at least shown
 ; before Sidekick closes.
 global SK_MovedUnsaved := ""
-; Which providers this session moved, and from where: the note does not say
-; where a key was, so only the session that moved Sidekick's own copies can
-; say "in Sidekick's own folder".
-global SK_MovedHere := Map("data", SK_NewMap(), "own", SK_NewMap())
+; The places a note can name, as Plugin Core writes them (its KeyPlace): the
+; shared api-keys.json; a product's settings in the data folder; Sidekick's
+; own folder; memoQ's settings on this computer. A closed list: the notice has
+; fixed words for each.
+global SK_Places := ["shared", "data", "sidekick", "memoq"]
 ; The Help link under a notice that keys were moved: the one place for each.
 global SK_KeysMovedUrl := "https://docs.supervertaler.com/api-keys#your-keys-were-moved"
 global SK_KeysMovedLinkText := "Why, and how to do it"
@@ -630,14 +631,9 @@ SK_PendingNotice() {
     parts := [], setAsides := [], moved := false
     note := SK_MovedNote()
     if (note != "" && note["providers"].Length > 0) {
-        fromData := false, fromOwn := false
-        for id in note["providers"] {
-            if SK_MovedHere["own"].Has(id)
-                fromOwn := true
-            if (SK_MovedHere["data"].Has(id) || !SK_MovedHere["own"].Has(id))
-                fromData := true
-        }
-        parts.Push(SK_MovedPart(fromData && fromOwn ? "both" : fromOwn ? "own" : "data",
+        ; A note from before places were recorded, or one that names only
+        ; places this build has no words for, is about the shared file.
+        parts.Push(SK_MovedPart(note["places"].Length > 0 ? note["places"] : ["shared"],
             note["providers"].Length, SK_ReplacedNotice(note["replaced"])))
         setAsides.Push(note["damaged"])
         moved := true
@@ -676,9 +672,11 @@ SK_NoticeSeen(said) {
 ; The file that remembers a move nobody has been told about yet: beside the
 ; locked file, so per Windows account and outside the data folder. The same
 ; file, in the same format, as Plugin Core's (ApiKeyStore.MovedNoteFilePath):
-;   {"_comment": "...", "providers": ["claude"], "replaced": [], "damaged": null}
+;   {"_comment": "...", "providers": ["claude"], "replaced": [],
+;    "places": ["shared", "sidekick"], "damaged": null}
 ; providers: canonical ids moved; replaced: ids whose saved key was replaced
-; by a different one; damaged: a damaged locked file set aside on the way.
+; by a different one; places: where the keys were readable (SK_Places; none
+; means the shared file); damaged: a damaged locked file set aside on the way.
 ; Never a key.
 SK_MovedNoteFile() {
     locked := SK_LockedFile()
@@ -705,8 +703,8 @@ SK_MovedNote() {
         read := Jxon_Load(&text)
         if !(read is Map)
             throw Error("not a JSON object")
-        note := Map("providers", [], "replaced", [], "damaged", "")
-        for field in ["providers", "replaced"] {
+        note := Map("providers", [], "replaced", [], "places", [], "otherPlaces", [], "damaged", "")
+        for field in ["providers", "replaced", "places"] {
             seen := SK_NewMap()
             if (read.Has(field) && read[field] is Array)
                 for item in read[field]
@@ -714,6 +712,17 @@ SK_MovedNote() {
                         seen[item] := true
                         note[field].Push(item)
                     }
+        }
+        ; The places this build has words for, as Plugin Core writes them. One
+        ; it does not know is left out of the words rather than guessed at,
+        ; and kept apart so that it is written back unchanged.
+        named := note["places"], note["places"] := []
+        for item in named {
+            token := SK_PlaceToken(item)
+            if (token = "")
+                note["otherPlaces"].Push(item)
+            else if !SK_HasPlace(note["places"], token)
+                note["places"].Push(token)
         }
         if (read.Has("damaged") && read["damaged"] is String)
             note["damaged"] := read["damaged"]
@@ -724,35 +733,88 @@ SK_MovedNote() {
     }
 }
 
-; Adds a move to the note, as Plugin Core's RememberMoved does: what the note
-; already holds stays, each id once. Written to a temporary file and renamed
-; over. For the plain file this is called while that file is still held,
-; which orders two products that start together; for Sidekick's own copies
-; nothing else writes at that moment but another product's import, and if the
-; two do meet, one of them counts fewer keys - the notice is still shown.
-; If the note cannot be written (logged) it is kept for this session.
-SK_RememberMoved(ids, replaced, setAside) {
+; A place as SK_Places writes it, whatever its case in the file; "" for one
+; this build does not know.
+SK_PlaceToken(item) {
+    for token in SK_Places
+        if (token = item)
+            return token
+    return ""
+}
+
+SK_HasPlace(places, token) {
+    for have in places
+        if (have = token)
+            return true
+    return false
+}
+
+; Adds a move to the note, as Plugin Core's RememberMoved does: read the
+; note, add to it, write it back. place is where the keys were readable:
+; "shared" for the plain file, "sidekick" for Sidekick's own copies.
+;
+; Done while the locked key file is held - the one lock every writer of keys
+; already takes, after the plain file when that is held too - so that
+; products adding at the same moment do not lose each other's part (Plugin
+; Core measured two thirds of additions lost without it). SK_Update makes
+; the locked file for the hold when there is none and removes it again,
+; still empty. If the locked file cannot be held, the note is written all the
+; same. If the note cannot be written (logged) it is kept for this session.
+;
+; Cost: one open of the locked file, a read of it and of the note, one small
+; file written. Up to a second longer when another product holds the locked
+; file at that moment.
+SK_RememberMoved(ids, replaced, setAside, place) {
+    now := Map("providers", ids, "replaced", replaced, "places", [place], "otherPlaces", [], "damaged", setAside)
+    done := false
+    lockedPath := SK_LockedFile()
+    if (lockedPath != "")
+        SK_Update(lockedPath, Held, &ignored)
+    if !done
+        SK_JoinAndWriteMoved(now)
+
+    Held(entries) {
+        done := true
+        SK_JoinAndWriteMoved(now)
+        return false                    ; the locked file itself is not changed
+    }
+}
+
+; The read, add and write of SK_RememberMoved. What the note already holds
+; stays: each provider once, each place once, and a place this build does not
+; know exactly as it was. Written to a temporary file and renamed over.
+; Never throws.
+SK_JoinAndWriteMoved(now) {
     global SK_MovedUnsaved
-    note := Map("providers", [], "replaced", [], "damaged", setAside)
+    note := Map("providers", [], "replaced", [], "places", [], "otherPlaces", [], "damaged", now["damaged"])
     try {
         before := SK_MovedNote()
-        for field, now in Map("providers", ids, "replaced", replaced) {
+        for field in ["providers", "replaced"] {
             seen := SK_NewMap()
-            for from in [now, before = "" ? [] : before[field]]
+            for from in [now[field], before = "" ? [] : before[field]]
                 for id in from
                     if !seen.Has(id) {
                         seen[id] := true
                         note[field].Push(id)
                     }
         }
+        ; A note written before places were recorded was about the shared file.
+        for from in [now["places"], before = "" ? [] : before["places"].Length > 0 ? before["places"] : ["shared"]]
+            for token in from
+                if !SK_HasPlace(note["places"], token)
+                    note["places"].Push(token)
+        if (before != "")
+            note["otherPlaces"] := before["otherPlaces"]
         if (note["damaged"] = "" && before != "")
             note["damaged"] := before["damaged"]
 
-        json := '{"_comment":' SK_JsonString("Supervertaler: API keys were moved to the locked key file and the user has not been told yet. Provider ids only, never a key. Removed once a product has shown the notice.")
-        for field in ["providers", "replaced"] {
+        json := '{"_comment":' SK_JsonString("Supervertaler: API keys were moved to the locked key file and the user has not been told yet. Provider ids and place names only, never a key. Removed once a product has shown the notice.")
+        for field in ["providers", "replaced", "places"] {
             json .= ',"' field '":['
-            for id in note[field]
-                json .= (A_Index = 1 ? "" : ",") SK_JsonString(id)
+            first := true
+            for from in (field = "places" ? [note["places"], note["otherPlaces"]] : [note[field]])
+                for id in from
+                    json .= (first ? "" : ",") SK_JsonString(id), first := false
             json .= "]"
         }
         json .= ',"damaged":' (note["damaged"] = "" ? "null" : SK_JsonString(note["damaged"])) "}"
@@ -855,7 +917,7 @@ SK_ImportHeld(plainPath, h, result) {
     ; Plugin Core's sentences, word for word (its ImportHeld).
     one := (n = 1)
     kept := (one ? "is" : "are") " now kept on this computer, locked to your Windows sign-in"
-    advice := (n > 0) ? SK_Advice("data", one) : ""
+    advice := (n > 0) ? SK_Advice(["shared"], n) : ""
 
     if (clash != "") {
         ; Two spellings of one provider, two different keys. Which one the
@@ -892,14 +954,12 @@ SK_ImportHeld(plainPath, h, result) {
     }
 
     if (n > 0) {
-        for kid, key in keys {
+        for kid, key in keys
             result["movedIds"].Push(kid)
-            SK_MovedHere["data"][kid] := true
-        }
-        SK_Report(result, plainPath, SK_MovedPart("data", n, said), setAside)
-        ; Still inside the hold on the plain file, so two products starting
-        ; together write the note one after the other.
-        SK_RememberMoved(result["movedIds"], replaced, setAside)
+        SK_Report(result, plainPath, SK_MovedPart(["shared"], n, said), setAside)
+        ; Still inside the hold on the plain file; the note itself is added
+        ; to under the hold on the locked file, taken after it as always.
+        SK_RememberMoved(result["movedIds"], replaced, setAside, "shared")
     } else if (setAside != "")
         SK_Report(result, plainPath, "", setAside)
 }
@@ -1128,15 +1188,14 @@ SK_ImportOwn() {
         }
 
         ; The same voice as the plain file's notices: to the user it is the
-        ; same event. These three are Sidekick's own sentences.
+        ; same event. The first is Plugin Core's, for the place "sidekick";
+        ; the other two are Sidekick's own sentences.
         parts := []
         if (moved.Count > 0) {
-            parts.Push(SK_MovedPart("own", moved.Count, ""))
-            for kid, x in moved {
+            parts.Push(SK_MovedPart(["sidekick"], moved.Count, ""))
+            for kid, x in moved
                 result["movedIds"].Push(kid)
-                SK_MovedHere["own"][kid] := true
-            }
-            SK_RememberMoved(result["movedIds"], [], setAside)
+            SK_RememberMoved(result["movedIds"], [], setAside, "sidekick")
         }
         if (clash != "")
             parts.Push(SK_Part(true, "Sidekick's settings hold two different keys for the same provider.",
@@ -1323,29 +1382,50 @@ SK_Part(failed, heading, body, advice := "") {
     return Map("failed", failed, "heading", heading, "paragraphs", paragraphs, "link", advice != "")
 }
 
-; where: "data" (the plain file in the data folder - Plugin Core's words),
-; "own" (settings.ini, ChatGptAPI.ini) or "both".
-SK_Advice(where, one) {
-    return (where = "data" ? "If your data folder has ever been synced, shared or copied to another computer or a cloud service, the old file may still exist there"
-          : where = "own"  ? "If that folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there"
-          :                  "If either folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there")
-         . ", so it is worth replacing " (one ? "that key" : "those keys") " at the provider."
+; The advice to replace keys, as Plugin Core's MovedAdvice builds it from the
+; set of places (SK_Places tokens, each once) - or "" when none of them is a
+; folder that could have been synced or copied: memoQ's settings are on this
+; computer only, so then there is no advice and no Help link.
+SK_Advice(places, n) {
+    dataFolder := SK_HasPlace(places, "shared") || SK_HasPlace(places, "data")
+    sidekick := SK_HasPlace(places, "sidekick")
+    if (!dataFolder && !sidekick)
+        return ""
+    folder := (dataFolder && sidekick) ? "either folder"
+            : dataFolder ? "your data folder"
+            : (places.Length = 1) ? "that folder" : "Sidekick's own folder"
+    left := (places.Length = 1 && places[1] = "shared") ? "the old file"
+          : (n = 1) ? "the old copy" : "the old copies"
+    return "If " folder " has ever been synced, shared or copied to another computer or a cloud service, "
+         . left " may still exist there, so it is worth replacing " (n = 1 ? "that key" : "those keys") " at the provider."
 }
 
 ; Keys moved and their readable copies removed: the one notice that is about
-; the change itself, not about a problem.
-SK_MovedPart(where, n, said) {
+; the change itself, not about a problem. Plugin Core's MovedBody, word for
+; word: true to where the keys were kept, whichever product shows it. The
+; shared file alone is "the old file was removed"; any other place means
+; copies were taken out of a file that stays.
+SK_MovedPart(places, n, said) {
     one := (n = 1)
-    place := (where = "data") ? "in your Supervertaler data folder"
-           : (where = "own")  ? "in Sidekick's own folder"
-           :                    "in your Supervertaler data folder and in Sidekick's own folder"
+    where := []
+    if (SK_HasPlace(places, "shared") || SK_HasPlace(places, "data"))
+        where.Push("in your Supervertaler data folder")
+    if SK_HasPlace(places, "sidekick")
+        where.Push("in Sidekick's own folder")
+    if SK_HasPlace(places, "memoq")
+        where.Push("in the settings of Supervertaler for memoQ on this computer")
+    place := ""
+    for text in where
+        place .= (A_Index = 1 ? "" : A_Index = where.Length ? " and " : ", ") text
+    removed := (places.Length = 1 && places[1] = "shared") ? "the old file was removed"
+             : one ? "the old copy was removed" : "the old copies were removed"
     body := one
         ? "Until now it was also kept as readable text " place ". It is now kept only on this computer, locked to your Windows sign-in. Your key was moved"
         : "Until now they were also kept as readable text " place ". They are now kept only on this computer, locked to your Windows sign-in. Your " n " keys were moved"
-    body .= " and " (where = "data" ? "the old file was" : "the old copies were") " removed. Nothing changes in how you work." said
+    body .= " and " removed ". Nothing changes in how you work." said
     part := SK_Part(false,
         one ? "New: your API key is now stored more safely." : "New: your API keys are now stored more safely.",
-        body, SK_Advice(where, one))
+        body, SK_Advice(places, n))
     part["moved"] := true
     return part
 }

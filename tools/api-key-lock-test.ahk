@@ -55,6 +55,8 @@ T_Main() {
         case "note-show":     T_NoteShow()
         case "note-seen":     T_NoteSeen()
         case "note-own":      T_NoteOwn()
+        case "note-import":   T_NoteImport()
+        case "note-race":     T_NoteRace()
         case "plain-render":  T_PlainRender()
         case "held-setup":    T_HeldSetup()
         case "held-locked":   T_HeldLocked()
@@ -480,7 +482,7 @@ T_ImportNotices() {
     IniWrite(K1, SettingsFile(), "Keys", "anthropic")
     IniWrite(GEM, SettingsFile(), "Keys", "gemini")
     said := SK_ImportKeys()
-    T_Eq(said, T_A(2, "", "both"), "start-up: the plain file and Sidekick's own copies in ONE notice, with one count - the key that was in both is one key")
+    T_Eq(said, T_A(2, "", "shared sidekick"), "start-up: the plain file and Sidekick's own copies in ONE notice, with one count - the key that was in both is one key")
     pending := SK_PendingNotice()
     T_Check(pending["notice"] == said && pending["link"] && pending["linkAfter"] = 2 && !pending["failed"] && pending["paragraphs"].Length = 2 && pending["moved"],
         "start-up: waiting in parts for a settings window, the link under the advice")
@@ -674,7 +676,7 @@ T_Own() {
     T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("deepl", DL) && T_LockedUnlocks("custom_openai", KEY_CU), "own copies: each under the shared id, trimmed")
     T_Eq(IniRead(ini, "Keys", "anthropic", "?") IniRead(ini, "Keys", "deepl", "?") IniRead(ini, "Keys", "custom", "?"), "", "own copies: and blanked in settings.ini")
     T_Eq(IniRead(ini, "Hotkeys", "QuickTrans", ""), "^!t", "own copies: the rest of settings.ini is as it was")
-    T_Eq(r["notice"], T_A(3, "", "own"),
+    T_Eq(r["notice"], T_A(3, "", "sidekick"),
         "own copies: the notice")
     for k in [K1, DL, KEY_CU]
         T_Check(!InStr(T_Text(ini), k, true), "own copies: no key text left in settings.ini")
@@ -696,7 +698,7 @@ T_Own() {
     T_Eq(IniRead(ini, "Keys", "gemini", ""), GEM, "own copies: a copy whose locked entry can't be unlocked is kept")
     T_Eq(SK_Find("gemini")["status"], "unreadable", "own copies: and that key is still reported as unreadable, not swapped for the older copy")
     T_Check(!T_LockedRaw().Has("openai") && IniRead(ini, "Keys", "openai", "") == O1, "own copies: a key the plain file holds is left to the plain file's import, and kept meanwhile")
-    T_Eq(r["notice"], T_A(1, "", "own"),
+    T_Eq(r["notice"], T_A(1, "", "sidekick"),
         "own copies: the notice counts what was taken out of settings.ini")
     T_Check(!r["failed"], "own copies: none of that is a failure")
 
@@ -708,7 +710,7 @@ T_Own() {
     r := SK_ImportOwn()
     T_Check(r["failed"] && !T_LockedRaw().Has("claude") && IniRead(ini, "Keys", "anthropic", "") == K1 && IniRead(ini, "Keys", "claude", "") == K2,
         "own copies: two different keys for one provider - neither locked, both kept")
-    T_Eq(r["notice"], T_A(1, "", "own") " Sidekick's settings hold two different keys for the same provider. The file " ini ' holds two different keys for Anthropic (written as "anthropic" and "claude"), so they have been left where they are and neither has been moved. Take out the one you do not use.',
+    T_Eq(r["notice"], T_A(1, "", "sidekick") " Sidekick's settings hold two different keys for the same provider. The file " ini ' holds two different keys for Anthropic (written as "anthropic" and "claude"), so they have been left where they are and neither has been moved. Take out the one you do not use.',
         "own copies: and named")
     T_Check(T_LockedUnlocks("openai", O1) && IniRead(ini, "Keys", "openai", "?") = "", "own copies: the other key is imported")
     T_Same(SK_Key("anthropic"), K1, "own copies: the key Sidekick used is still read from settings.ini")
@@ -757,7 +759,7 @@ T_Legacy() {
     r := SK_ImportOwn()
     T_Check(!r["failed"] && r["imported"] = 1 && T_LockedUnlocks("openai", KEY_LEGACY), "legacy: ChatGptAPI.ini's key is locked as the OpenAI key")
     T_Check(!FileExist(legacy), "legacy: and the file is deleted")
-    T_Eq(r["notice"], T_A(1, "", "own"), "legacy: the notice that the key was moved")
+    T_Eq(r["notice"], T_A(1, "", "sidekick"), "legacy: the notice that the key was moved")
     T_Same(SK_Key("openai"), KEY_LEGACY, "legacy: the key is read from the locked file")
 
     T_Reset()
@@ -889,7 +891,7 @@ T_Window() {
         quiet := quiet && ctl.Type != "Link" && !InStr(ctl.Text, "stored more safely")
     T_Check(quiet, "window: the providers window itself no longer holds the import's notice")
     ; The notice window, built as PR_OfferKeyNotice builds it, but not shown.
-    SK_RememberMoved(["claude", "gemini"], [], "")
+    SK_RememberMoved(["claude", "gemini"], [], "", "shared")
     said := SK_PendingNotice()
     PR_BuildKeyNotice(said, PR_Gui)
     T_NoticeShown(said, "notice window")
@@ -903,7 +905,7 @@ T_Window() {
 
     ; Never over another program: this window is not the one in front (it
     ; is not even on screen), so nothing is shown and nothing is lost.
-    SK_RememberMoved(["claude"], [], "")
+    SK_RememberMoved(["claude"], [], "", "shared")
     PR_OfferKeyNotice(PR_Gui)
     T_Check(PR_Notice = "" && FileExist(SK_MovedNoteFile()) != "", "notice window: not offered over a window that is not in front; the note stays")
 
@@ -1108,12 +1110,12 @@ T_NoticeFits() {
     parts := [SK_Part(true, "Your API key file holds two different keys for the same provider.",
                   "The file " long " holds two different keys for " clash ", so it has been left where it is and neither has been moved. Take out the one you do not use."
                   . " The other 12 keys in it are now kept on this computer, locked to your Windows sign-in."
-                  . " It replaced the Anthropic, DeepL, Gemini and OpenAI keys saved on this computer with the ones from the file.", SK_Advice("data", false)),
-              SK_MovedPart("own", 12, ""),
+                  . " It replaced the Anthropic, DeepL, Gemini and OpenAI keys saved on this computer with the ones from the file.", SK_Advice(["shared"], 12)),
+              SK_MovedPart(["sidekick"], 12, ""),
               SK_Part(true, "Sidekick's settings hold two different keys for the same provider.", "The file " long " holds two different keys for " clash ", so they have been left where they are and neither has been moved. Take out the one you do not use."),
               SK_NotMovedPart(long, "the Anthropic key did not read back from the locked key file")]
     longest := SK_Notice(parts, [long ".damaged-20261229-214134.json", long ".damaged-20261229-214135.json"])
-    usual := SK_Notice([SK_MovedPart("data", 8, "")], [])
+    usual := SK_Notice([SK_MovedPart(["shared"], 8, "")], [])
     T_Eq(longest["linkAfter"], 2, "longest notice: one link, under the first advice")
     lowest := 100000
     Loop MonitorGetCount() {
@@ -1154,9 +1156,9 @@ T_Kept() {
     first := SK_ImportKeys()
     T_Eq(first, T_A(2, replacedA), "note: the start that moved the keys has the notice")
     text := FileExist(note) ? FileRead(note, "UTF-8-RAW") : ""
-    T_Check(InStr(text, '{"_comment":"Supervertaler: API keys were moved to the locked key file and the user has not been told yet. Provider ids only, never a key. Removed once a product has shown the notice.",', true) = 1
-         && InStr(text, '"providers":["claude","openai"],"replaced":["claude"],"damaged":null}', true),
-        "note: the fields Plugin Core writes - provider ids, the ids whose saved key was replaced, no damaged file")
+    T_Check(InStr(text, '{"_comment":"Supervertaler: API keys were moved to the locked key file and the user has not been told yet. Provider ids and place names only, never a key. Removed once a product has shown the notice.",', true) = 1
+         && InStr(text, '"providers":["claude","openai"],"replaced":["claude"],"places":["shared"],"damaged":null}', true),
+        "note: the fields Plugin Core writes - provider ids, the ids whose saved key was replaced, where they were kept, no damaged file")
     T_Check(text != "" && !InStr(text, K1, true) && !InStr(text, O1, true) && !InStr(text, K2, true) && Ord(text) = 0x7B, "note: no key in it, and no byte-order mark")
     T_Eq(T_Count(T_Dir(note) "\*.tmp"), 0, "note: no temporary file left beside it")
     T_Restart()                                         ; Sidekick is closed, never having shown it
@@ -1166,15 +1168,16 @@ T_Kept() {
     T_Restart()
     IniWrite(GEM, SettingsFile(), "Keys", "gemini")
     IniWrite(K1, SettingsFile(), "Keys", "anthropic")
-    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "both"), "note: what a later start moves joins it - one notice, one count of providers")
+    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "shared sidekick"), "note: what a later start moves joins it - one notice, one count of providers")
     T_Check(InStr(FileRead(note, "UTF-8-RAW"), '"replaced":["claude"]', true), "note: and what was replaced earlier is still in it")
     T_Restart()
-    T_Eq(SK_ImportKeys(), T_A(3, replacedA), "note: after a restart the count stands, but the note does not hold where a key was, so the words are Plugin Core's")
+    T_Check(InStr(FileRead(note, "UTF-8-RAW"), '"places":["sidekick","shared"]', true), "note: and so is where they were kept - the shared file, and now Sidekick's own folder")
+    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "shared sidekick"), "note: after a restart the notice is the same, word for word - where the keys were is in the note")
 
     ; A problem found at a start stands beside it and is not kept.
     T_WriteText(SK_File(), "these are my keys")
     T_Restart()
-    T_Eq(SK_ImportKeys(), T_A(3, replacedA) " " T_C(0, SK_File()), "note: a problem at a later start comes after it, in the same notice")
+    T_Eq(SK_ImportKeys(), T_A(3, replacedA, "shared sidekick") " " T_C(0, SK_File()), "note: a problem at a later start comes after it, in the same notice")
     pending := SK_PendingNotice()
     T_Check(pending["heading"] == "New: your API keys are now stored more safely." && pending["failed"] && pending["link"] && pending["linkAfter"] = 2,
         "note: the first heading is the heading; the problem's heading is a paragraph, after the link")
@@ -1187,7 +1190,7 @@ T_Kept() {
     ; Another product moves keys while a notice about a problem is on screen:
     ; closing that notice does not take the other's note with it, unseen.
     pending := SK_PendingNotice()
-    SK_RememberMoved(["mistral"], [], "")
+    SK_RememberMoved(["mistral"], [], "", "shared")
     SK_NoticeSeen(pending)
     T_Check(FileExist(note) != "" && SK_PendingNotice()["notice"] == T_A(1), "note: one written after the notice on screen was made is not removed by closing that notice")
     ; Another product shows it first: Sidekick has nothing left to say.
@@ -1195,11 +1198,16 @@ T_Kept() {
     T_Eq(SK_PendingNotice(), "", "note: shown by another product meanwhile (the note is gone) - Sidekick does not show it again")
     FileDelete(SK_File())
 
-    ; Only Sidekick's own copies: its own words, for as long as it runs.
+    ; Only Sidekick's own copies: the words for Sidekick's folder, also after
+    ; a restart and in any other product.
     T_Reset()
     IniWrite(GEM, SettingsFile(), "Keys", "gemini")
-    T_Eq(SK_ImportKeys(), T_A(1, "", "own"), "note: Sidekick's own copies alone - 'in Sidekick's own folder'")
-    T_Check(InStr(FileRead(note, "UTF-8-RAW"), '"providers":["gemini"],"replaced":[],"damaged":null}', true), "note: and they are in the same note")
+    T_Eq(SK_ImportKeys(), T_A(1, "", "sidekick"), "note: Sidekick's own copies alone - 'in Sidekick's own folder'")
+    T_Check(InStr(FileRead(note, "UTF-8-RAW"), '"providers":["gemini"],"replaced":[],"places":["sidekick"],"damaged":null}', true), "note: and they are in the same note, with the place")
+    T_Restart()
+    T_Eq(SK_ImportKeys(), T_A(1, "", "sidekick"), "note: and after a restart it still says 'in Sidekick's own folder'")
+    T_Eq(SK_PendingNotice()["notice"], "New: your API key is now stored more safely. Until now it was also kept as readable text in Sidekick's own folder. It is now kept only on this computer, locked to your Windows sign-in. Your key was moved and the old copy was removed. Nothing changes in how you work. If that folder has ever been synced, shared or copied to another computer or a cloud service, the old copy may still exist there, so it is worth replacing that key at the provider.",
+        "note: one key from Sidekick's folder, to the letter")
 
     ; The note cannot be written (something else has its name): the notice
     ; is there for this session, and seen is seen.
@@ -1246,6 +1254,85 @@ T_Kept() {
     T_WriteText(note, '{"providers": ["deepl"], "replaced": [], "damaged": "' aside '"}')
     T_Eq(SK_PendingNotice()["notice"], T_A(1) " " T_M6(StrReplace(aside, "\\", "\")), "note: a damaged locked file set aside on the way is named last")
     SK_NoticeSeen(SK_PendingNotice())
+    T_Places()
+}
+
+; Where the keys were kept is in the note, and the words follow from the set
+; of places - the same whoever shows the notice, and whenever.
+T_Places() {
+    note := SK_MovedNoteFile()
+    T_Reset()
+    three := '"providers": ["claude", "openai", "gemini"], "replaced": []'
+    for places in ["shared", "data", "shared data", "sidekick", "memoq", "shared sidekick", "data sidekick", "data memoq", "shared memoq",
+                   "sidekick memoq", "memoq sidekick data", "shared data sidekick memoq"] {
+        for n, ids in Map(3, three, 1, '"providers": ["deepl"], "replaced": []') {
+            T_WriteText(note, '{' ids ', "places": ["' StrReplace(places, " ", '", "') '"], "damaged": null}')
+            said := SK_PendingNotice()
+            T_Eq(said["notice"], T_A(n, "", places), "places: " places ", " n (n = 1 ? " key" : " keys"))
+            if (places = "memoq")
+                T_Check(said["paragraphs"].Length = 1 && !said["link"] && said["linkAfter"] = 0, "places: memoQ's settings only, " n " - one paragraph, no advice, no link")
+            else
+                T_Check(said["paragraphs"].Length = 2 && said["link"] && said["linkAfter"] = 2, "places: " places ", " n " - the advice, and the link under it")
+        }
+    }
+    ; To the letter, apart from the helper above.
+    T_WriteText(note, '{' three ', "places": ["memoq"], "damaged": null}')
+    said := SK_PendingNotice()
+    T_Eq(said["notice"], "New: your API keys are now stored more safely. Until now they were also kept as readable text in the settings of Supervertaler for memoQ on this computer. They are now kept only on this computer, locked to your Windows sign-in. Your 3 keys were moved and the old copies were removed. Nothing changes in how you work.",
+        "places: memoQ's settings only, to the letter - nothing about replacing keys")
+    PR_BuildKeyNotice(said)
+    T_NoticeShown(said, "notice without advice")
+    PR_KeyNoticeDone()
+    T_WriteText(note, '{' three ', "places": ["sidekick", "data", "memoq"], "damaged": null}')
+    T_Eq(SK_PendingNotice()["notice"], "New: your API keys are now stored more safely. Until now they were also kept as readable text in your Supervertaler data folder, in Sidekick's own folder and in the settings of Supervertaler for memoQ on this computer. They are now kept only on this computer, locked to your Windows sign-in. Your 3 keys were moved and the old copies were removed. Nothing changes in how you work. If either folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there, so it is worth replacing those keys at the provider.",
+        "places: all three, to the letter")
+    T_WriteText(note, '{' three ', "places": ["memoq", "sidekick"], "damaged": null}')
+    T_Check(InStr(SK_PendingNotice()["notice"], "in Sidekick's own folder and in the settings of Supervertaler for memoQ on this computer. ", true)
+         && InStr(SK_PendingNotice()["notice"], " If Sidekick's own folder has ever been synced,", true), "places: Sidekick's folder and memoQ's settings - 'If Sidekick's own folder…'")
+
+    ; No places, none this build knows, other spellings.
+    for places, where in Map('', "shared", ', "places": []', "shared", ', "places": "sidekick"', "shared", ', "places": ["attic", 7, " "]', "shared",
+                             ', "places": ["SideKick", "sidekick", "MEMOQ"]', "sidekick memoq", ', "places": ["attic", "sidekick"]', "sidekick") {
+        T_WriteText(note, '{' three places ', "damaged": null}')
+        T_Eq(SK_PendingNotice()["notice"], T_A(3, "", where), "places: a note with " (places = "" ? "no places" : SubStr(places, 3)) " reads as " where)
+    }
+
+    ; Adding: a note without places was about the shared file; a place this
+    ; build does not know goes back as it was.
+    T_WriteText(note, '{' three '}')
+    SK_RememberMoved(["gemini", "deepl"], [], "", "sidekick")
+    text := FileRead(note, "UTF-8-RAW")
+    T_Check(InStr(text, '"providers":["gemini","deepl","claude","openai"],"replaced":[],"places":["sidekick","shared"],"damaged":null}', true), "places: added to a note without places - it was about the shared file, and each provider is there once")
+    T_WriteText(note, '{' three ', "places": ["Attic", "memoq", "cellar"], "damaged": null}')
+    SK_RememberMoved(["claude"], [], "", "sidekick")
+    text := FileRead(note, "UTF-8-RAW")
+    T_Check(InStr(text, '"places":["sidekick","memoq","Attic","cellar"]', true), "places: a place this build does not know is written back unchanged")
+    T_Eq(SK_PendingNotice()["notice"], T_A(3, "", "sidekick memoq"), "places: and is left out of the words")
+    SK_RememberMoved(["claude"], [], "", "sidekick")
+    SK_RememberMoved(["claude"], [], "", "shared")
+    T_Check(InStr(FileRead(note, "UTF-8-RAW"), '"places":["shared","sidekick","memoq","Attic","cellar"]', true), "places: each place once, however often it is added")
+    T_Check(!FileExist(SK_LockedFile()), "hold: the locked file made for the hold is removed again, still empty")
+    T_Eq(T_Count(T_Dir(note) "\*.tmp"), 0, "hold: no temporary file left")
+
+    ; The note is added to while the locked file is held: with another
+    ; holder, the add waits its turn, and is written all the same.
+    T_Reset()
+    T_Check(SK_KeySet("openai", O1), "hold: set-up - a locked file")
+    before := FileRead(SK_LockedFile(), "RAW")
+    held := FileOpen(SK_LockedFile(), "r -rwd")
+    t := A_TickCount
+    SK_RememberMoved(["claude"], [], "", "sidekick")
+    waited := A_TickCount - t
+    held.Close()
+    T_Check(waited >= 500, "hold: with the locked file held elsewhere, adding to the note waits for it (" waited " ms)")
+    T_Eq(SK_PendingNotice()["notice"], T_A(1, "", "sidekick"), "hold: and when it cannot be had, the note is written all the same")
+    t := A_TickCount
+    SK_RememberMoved(["gemini"], [], "", "sidekick")
+    T_Check(A_TickCount - t < 400, "hold: with nobody else holding it, no wait (" (A_TickCount - t) " ms)")
+    after := FileRead(SK_LockedFile(), "RAW")
+    T_Check(before.Size = after.Size && DllCall("msvcrt\memcmp", "Ptr", before, "Ptr", after, "UPtr", before.Size, "Cdecl Int") = 0 && T_LockedUnlocks("openai", O1),
+        "hold: the locked file itself is not changed by it")
+    SK_NoticeSeen(SK_PendingNotice())
 }
 
 ; The tray menu's line while a notice is waiting. The menu is never opened
@@ -1255,7 +1342,7 @@ T_Tray() {
     T_Reset()
     PR_TrayRefresh()
     T_Check(PR_TrayLine = "" && !T_InTray(PR_TRAY_MOVED) && !T_InTray(PR_TRAY_PROBLEM), "tray: nothing waiting, no line")
-    SK_RememberMoved(["claude"], [], "")
+    SK_RememberMoved(["claude"], [], "", "shared")
     PR_TrayClicked(0, 0x202)
     T_Check(PR_TrayLine = "", "tray: a left click does not look")
     PR_TrayClicked(0, 0x204)
@@ -1274,7 +1361,7 @@ T_Tray() {
     SK_ImportKeys()
     PR_TrayRefresh()
     T_Check(PR_TrayLine == "A problem with your API keys – read more…" && T_InTray(PR_TrayLine), "tray: a problem alone has a line of its own")
-    SK_RememberMoved(["openai"], [], "")
+    SK_RememberMoved(["openai"], [], "", "shared")
     PR_TrayRefresh()
     T_Check(PR_TrayLine == PR_TRAY_MOVED && T_InTray(PR_TRAY_MOVED) && !T_InTray(PR_TRAY_PROBLEM), "tray: keys moved as well - one line, for the moved keys")
     FileDelete(SK_File())
@@ -1415,6 +1502,25 @@ T_NoteOwn() {
     T_Check(T_LockedUnlocks("gemini", GEM) && IniRead(SettingsFile(), "Keys", "gemini", "?") = "", "note: Sidekick's own copy of a key is moved")
 }
 
+; note-import: a start of Sidekick, with whatever the runner has put in the
+; plain file and in settings.ini.
+T_NoteImport() {
+    SK_ImportKeys()
+    T_Check(true, "note: Sidekick starts and imports what is there")
+}
+
+; note-race: this Sidekick adds thirty providers to the note, one at a time,
+; while other Sidekicks and Plugin Core do the same.
+T_NoteRace() {
+    FileAppend("ready", T_Root "\race.ready" T_Tag)
+    t := A_TickCount
+    while !FileExist(T_Root "\race.go") && A_TickCount - t < 15000
+        Sleep(1)
+    Loop 30
+        SK_RememberMoved(["race-sk" T_Tag "-" A_Index], [], "", T_Tag = "c" ? "shared" : "sidekick")
+    T_Check(SK_MovedUnsaved = "", "note race: every one of this Sidekick's 30 additions was written")
+}
+
 ; The runner has put a plain file in place; Sidekick saves beside it, as core
 ; did beside the same file, for the runner to compare what is left.
 T_PlainRender() {
@@ -1466,7 +1572,7 @@ T_HeldLocked() {
 
 T_AfterHeld() {
     said := SK_ImportKeys()
-    T_Eq(said, T_A(3, "", "both"), "locked file can't be written: the next start finishes both imports")
+    T_Eq(said, T_A(3, "", "shared sidekick"), "locked file can't be written: the next start finishes both imports")
     T_Check(T_LockedUnlocks("claude", K1) && T_LockedUnlocks("deepl", DL) && T_LockedUnlocks("gemini", GEM) && T_LockedUnlocks("openai", O1), "locked file can't be written: every key is locked now")
     T_Check(!FileExist(SK_File()) && IniRead(SettingsFile(), "Keys", "gemini", "?") = "", "locked file can't be written: and the plain copies are gone")
     T_WritePlain(Map("mistral", MI))
@@ -1602,19 +1708,33 @@ T_M1(name) => "Your " name " key can't be read on this computer " T_Dash " it wa
 T_M2(name) => "Can't use your " name " key " T_Dash " it can't be read on this computer (saved under another Windows sign-in, "
             . "or your Windows password was reset). Paste it in again in Settings " Chr(0x2192) " AI providers."
 ; The import's notices as one string: heading, paragraphs, a space between.
-; where: "data" (Plugin Core's words), "own" or "both" (Sidekick's).
-T_Advice(one, where := "data") {
-    return (where = "data" ? "If your data folder has ever been synced, shared or copied to another computer or a cloud service, the old file may still exist there"
-          : where = "own" ? "If that folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there"
-          : "If either folder has ever been synced, shared or copied to another computer or a cloud service, the old copies may still exist there")
+; where: the places the keys were kept, as the note names them, with spaces
+; between. The words per combination are written out here, from Plugin
+; Core's hand-over note, not built the way the product builds them.
+T_Where(where) {
+    d := (InStr(" " where " ", " shared ") || InStr(" " where " ", " data ")) ? "D" : ""
+    return d (InStr(where, "sidekick") ? "S" : "") (InStr(where, "memoq") ? "M" : "")
+}
+T_Advice(one, where := "shared") {
+    folder := Map("D", "your data folder", "S", "that folder", "M", "", "DS", "either folder", "DM", "your data folder",
+                  "SM", "Sidekick's own folder", "DSM", "either folder")[T_Where(where)]
+    if (folder = "")
+        return ""
+    return "If " folder " has ever been synced, shared or copied to another computer or a cloud service, "
+         . (where = "shared" ? "the old file" : one ? "the old copy" : "the old copies") " may still exist there"
          . ", so it is worth replacing " (one ? "that key" : "those keys") " at the provider."
 }
-T_A(n, said := "", where := "data") {
-    place := where = "data" ? "in your Supervertaler data folder" : where = "own" ? "in Sidekick's own folder" : "in your Supervertaler data folder and in Sidekick's own folder"
-    gone := where = "data" ? "the old file was removed" : "the old copies were removed"
+T_A(n, said := "", where := "shared") {
+    place := Map("D", "in your Supervertaler data folder", "S", "in Sidekick's own folder", "M", "in the settings of Supervertaler for memoQ on this computer",
+                 "DS", "in your Supervertaler data folder and in Sidekick's own folder",
+                 "DM", "in your Supervertaler data folder and in the settings of Supervertaler for memoQ on this computer",
+                 "SM", "in Sidekick's own folder and in the settings of Supervertaler for memoQ on this computer",
+                 "DSM", "in your Supervertaler data folder, in Sidekick's own folder and in the settings of Supervertaler for memoQ on this computer")[T_Where(where)]
+    gone := where = "shared" ? "the old file was removed" : n = 1 ? "the old copy was removed" : "the old copies were removed"
+    advice := T_Advice(n = 1, where)
     return (n = 1 ? "New: your API key is now stored more safely. Until now it was also kept as readable text " place ". It is now kept only on this computer, locked to your Windows sign-in. Your key was moved"
                   : "New: your API keys are now stored more safely. Until now they were also kept as readable text " place ". They are now kept only on this computer, locked to your Windows sign-in. Your " n " keys were moved")
-         . " and " gone ". Nothing changes in how you work." said " " T_Advice(n = 1, where)
+         . " and " gone ". Nothing changes in how you work." said (advice = "" ? "" : " " advice)
 }
 T_B(n, path, why, said := "") {
     return "The old API key file could not be removed. "
@@ -1647,9 +1767,8 @@ T_Engine(id) {
 ; no key text is in any of them.
 ; Sidekick is closed and started again: what a session knows is gone.
 T_Restart() {
-    global SK_ImportProblems, SK_MovedUnsaved, SK_MovedHere
+    global SK_ImportProblems, SK_MovedUnsaved
     SK_ImportProblems := "", SK_MovedUnsaved := ""
-    SK_MovedHere := Map("data", SK_NewMap(), "own", SK_NewMap())
 }
 
 T_Reset() {

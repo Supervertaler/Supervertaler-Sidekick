@@ -494,6 +494,7 @@ foreach ($exe in $exes) {
                         ((@($coreNote.Keys | Sort-Object) -join ',') -ceq (@($skNote.Keys | Sort-Object) -join ',')) -and
                         ((@($coreNote['providers'] | Sort-Object) -join ',') -ceq (@($skNote['providers'] | Sort-Object) -join ',')) -and
                         ((@($coreNote['replaced']) -join ',') -ceq (@($skNote['replaced']) -join ',')) -and
+                        ((@($coreNote['places']) -join ',') -ceq 'shared') -and ((@($skNote['places']) -join ',') -ceq 'shared') -and
                         ($coreNote['_comment'] -ceq $skNote['_comment']) -and ($null -eq $coreNote['damaged']) -and ($null -eq $skNote['damaged'])
             Check $sameNote "[$bits] note: the file Sidekick writes has the fields and values of the one core writes for the same move"
             $store::MovedNoticeSeen()
@@ -524,6 +525,67 @@ foreach ($exe in $exes) {
             Check ((Same-Told $core $mine) -and $core.Imported -eq 2) "[$bits] note: a key moved out of Sidekick's own settings joins it - core shows one notice for two"
             $store::MovedNoticeSeen()
             Clear-KeyFiles
+
+            # Where the keys were kept: every combination of places, one key and
+            # three, written by core and shown by both; then with Sidekick
+            # writing the parts that are its own (the shared file, its own
+            # folder) into a note core began, and both showing that.
+            if ($store.GetMethod('RememberMovedFrom')) {
+                $keyPlace = $asm.GetType('Supervertaler.Core.KeyPlace', $true)
+                $tokens = 'shared', 'data', 'sidekick', 'memoq'
+                $placeOf = @{ data = 'DataFolderSettings'; sidekick = 'SidekickFolder'; memoq = 'MemoQSettings' }
+                $testKeys = [ordered]@{ claude = $K1; openai = $O1; gemini = $GEM }
+                $iniName = @{ claude = 'anthropic'; openai = 'openai'; gemini = 'gemini' }
+                foreach ($mask in 1..15) {
+                    $set = @(0..3 | Where-Object { $mask -band (1 -shl $_) } | ForEach-Object { $tokens[$_] })
+                    $name = $set -join ' + '
+                    $sameCore = $true; $sameMine = $true; $why = @()
+                    foreach ($n in 1, 3) {
+                        $ids = @($testKeys.Keys)[0..($n - 1)]
+                        $plain = '{' + (($ids | ForEach-Object { "`"$_`": `"$($testKeys[$_])`"" }) -join ', ') + '}'
+
+                        # Core writes the whole note.
+                        Clear-KeyFiles
+                        foreach ($t in $set) {
+                            if ($t -eq 'shared') { [IO.File]::WriteAllText($plainPath, $plain, $utf8); [void]$store::ImportPlainFile() }
+                            else { $store::RememberMovedFrom([Enum]::Parse($keyPlace, $placeOf[$t]), [string[]]$ids) }
+                        }
+                        $core = Get-CoreTold ($store::PendingMovedNotice())
+                        $mine = Get-SidekickTold $exe 'note-show'
+                        $ok = (Same-Told $core $mine) -and $core.Imported -eq $n -and $core.LinkAfter -ge 0 -and
+                              (($name -ceq 'memoq') -eq ($core.LinkAfter -eq 0)) -and (($name -ceq 'memoq') -eq ($mine.LinkAfter -eq 0))
+                        if (-not $ok) { $sameCore = $false; $why += "core wrote, $n`: core: $($core.Notice) || sidekick: $($mine.Notice)" }
+
+                        # Sidekick writes its own parts, after core's.
+                        if ($set -contains 'shared' -or $set -contains 'sidekick') {
+                            Clear-KeyFiles
+                            foreach ($t in $set) {
+                                if ($placeOf[$t] -and $t -ne 'sidekick') { $store::RememberMovedFrom([Enum]::Parse($keyPlace, $placeOf[$t]), [string[]]$ids) }
+                            }
+                            if ($set -contains 'shared') { [IO.File]::WriteAllText($plainPath, $plain, $utf8) }
+                            if ($set -contains 'sidekick') {
+                                $ini = "[Sidekick]`r`nDebug=1`r`n[Keys]`r`n" + (($ids | ForEach-Object { "$($iniName[$_])=$($testKeys[$_])`r`n" }) -join '')
+                                [IO.File]::WriteAllText((Join-Path $run 'settings.ini'), $ini, [Text.Encoding]::Unicode)
+                            }
+                            Invoke-Phase $exe 'note-import'
+                            $written = if (Test-Path -LiteralPath $notePath) { $json.DeserializeObject([IO.File]::ReadAllText($notePath, $utf8)) } else { @{} }
+                            $core = Get-CoreTold ($store::PendingMovedNotice())
+                            $mine = Get-SidekickTold $exe 'note-show'
+                            $ok = (Same-Told $core $mine) -and $core.Imported -eq $n -and
+                                  ((@($written['places'] | Sort-Object) -join ',') -ceq (@($set | Sort-Object) -join ',')) -and
+                                  (-not (Test-Path -LiteralPath $plainPath))
+                            if (-not $ok) { $sameMine = $false; $why += "sidekick wrote, $n`: places in the note: $(@($written['places']) -join ',') || core: $($core.Notice) || sidekick: $($mine.Notice)" }
+                        }
+                    }
+                    Check $sameCore "[$bits] places: $name - a note core wrote reads the same in Sidekick as in core, word for word, for one key and for three"
+                    if ($set -contains 'shared' -or $set -contains 'sidekick') {
+                        Check $sameMine "[$bits] places: $name - with Sidekick's own part written by Sidekick, the note names those places and core says what Sidekick says"
+                    }
+                    $why | ForEach-Object { Write-Host "      $_" }
+                }
+                $store::MovedNoticeSeen()
+                Clear-KeyFiles
+            } else { Write-Host "SKIP  [$bits] places: this build of Plugin Core has no RememberMovedFrom" }
         } else { Write-Host "SKIP  [$bits] note: this build of Plugin Core has no PendingMovedNotice" }
 
         # A save beside a plain file: what is left of the plain file, byte for byte.
@@ -570,6 +632,35 @@ foreach ($exe in $exes) {
     Check (-not (Test-Path -LiteralPath $plainPath)) "[$bits] race: the plain file is gone, and deleted once"
     if ($store) { Check ($coreOk -eq 15 -and -not $coreImport.Failed) "[$bits] race: core's own import and its 15 saves all succeeded" }
     Check (@(Get-ChildItem -LiteralPath (Split-Path $plainPath) -Force).Count -eq 0) "[$bits] race: nothing is left in the data folder"
+    Get-ChildItem -LiteralPath $root -Filter 'race.*' | Remove-Item -Force
+    Clear-KeyFiles
+
+    # Several products add to the note at the same moment: three Sidekicks,
+    # thirty providers each, one at a time, and core the same if there is one.
+    # Each addition is a read, an add and a write of the whole note, so
+    # without the hold on the locked file most of them would be lost.
+    $raceNotePath = Join-Path (Split-Path $lockedPath) 'api-keys.moved.json'
+    $racers = foreach ($tag in 'a', 'b', 'c') { Start-Phase $exe 'note-race' $tag }
+    $allReady = $true
+    foreach ($tag in 'a', 'b', 'c') { $allReady = (Wait-File (Join-Path $root "race.ready$tag")) -and $allReady }
+    [IO.File]::WriteAllText((Join-Path $root 'race.go'), 'go')
+    $adders = @('a', 'b', 'c' | ForEach-Object { "race-sk$_" })
+    if ($store -and $store.GetMethod('RememberMovedFrom')) {
+        $memoQ = [Enum]::Parse($asm.GetType('Supervertaler.Core.KeyPlace', $true), 'MemoQSettings')
+        1..30 | ForEach-Object { $store::RememberMovedFrom($memoQ, [string[]]@("race-core-$_")) }
+        $adders += 'race-core'
+    }
+    foreach ($p in $racers) { Wait-Phase $p }
+    $raceNote = if (Test-Path -LiteralPath $raceNotePath) { $json.DeserializeObject([IO.File]::ReadAllText($raceNotePath, $utf8)) } else { @{} }
+    $have = @{}
+    foreach ($id in @($raceNote['providers'])) { $have[[string]$id] = $true }
+    $lost = 0
+    foreach ($adder in $adders) { 1..30 | ForEach-Object { if (-not $have.ContainsKey("$adder-$_")) { $lost++ } } }
+    $wantPlaces = $(if ($adders.Count -eq 4) { 'memoq,shared,sidekick' } else { 'shared,sidekick' })
+    Check ($allReady -and $lost -eq 0 -and $have.Count -eq 30 * $adders.Count) "[$bits] note race: $($adders.Count) products adding 30 providers each to the note at the same moment - all $(30 * $adders.Count) are in it, none lost ($lost lost)"
+    Check ((@($raceNote['places'] | Sort-Object) -join ',') -ceq $wantPlaces) "[$bits] note race: and every place they named ($wantPlaces)"
+    Check (@(Get-ChildItem -LiteralPath (Split-Path $lockedPath) -Filter '*.tmp').Count -eq 0 -and -not (Test-Path -LiteralPath $lockedPath)) "[$bits] note race: no temporary file left, and no empty locked file"
+    if ($store -and $store.GetMethod('MovedNoticeSeen')) { $store::MovedNoticeSeen() }
     Get-ChildItem -LiteralPath $root -Filter 'race.*' | Remove-Item -Force
     Clear-KeyFiles
 
