@@ -1109,7 +1109,7 @@ T_NoticeFits() {
     clash := 'Anthropic (written as "anthropic" and "claude"); xAI (written as "xai" and "grok")'
     parts := [SK_Part(true, "Your API key file holds two different keys for the same provider.",
                   "The file " long " holds two different keys for " clash ", so it has been left where it is and neither has been moved. Take out the one you do not use."
-                  . " The other 12 keys in it are now kept on this computer, locked to your Windows sign-in."
+                  . " The other 12 keys in it are now kept on this computer, encrypted and locked to your Windows sign-in."
                   . " It replaced the Anthropic, DeepL, Gemini and OpenAI keys saved on this computer with the ones from the file.", SK_Advice(["shared"], 12)),
               SK_MovedPart(["sidekick"], 12, ""),
               SK_Part(true, "Sidekick's settings hold two different keys for the same provider.", "The file " long " holds two different keys for " clash ", so they have been left where they are and neither has been moved. Take out the one you do not use."),
@@ -1738,19 +1738,19 @@ T_A(n, said := "", where := "shared") {
 }
 T_B(n, path, why, said := "") {
     return "The old API key file could not be removed. "
-         . (n = 1 ? "Your key is now kept on this computer, locked to your Windows sign-in, and is used from there. The old file, which holds it as readable text, "
-                  : "Your " n " keys are now kept on this computer, locked to your Windows sign-in, and are used from there. The old file, which holds them as readable text, ")
+         . (n = 1 ? "Your key is now kept on this computer, encrypted and locked to your Windows sign-in, and is used from there. The old file, which holds it as readable text, "
+                  : "Your " n " keys are now kept on this computer, encrypted and locked to your Windows sign-in, and are used from there. The old file, which holds them as readable text, ")
          . "could not be removed (" why "): " path ". Supervertaler tries again at its next start; you can also delete the file yourself." said " " T_Advice(n = 1)
 }
 T_C(n, path) {
     return "Your API key file could not be read completely. The file " path " is not a valid API key file, so it has been left where it is. "
          . (n = 0 ? "Correct it, or delete it if you no longer need it."
-                  : "The " (n = 1 ? "key" : n " keys") " found in it " (n = 1 ? "is" : "are") " now kept on this computer, locked to your Windows sign-in. Check the file, then delete it. " T_Advice(n = 1))
+                  : "The " (n = 1 ? "key" : n " keys") " found in it " (n = 1 ? "is" : "are") " now kept on this computer, encrypted and locked to your Windows sign-in. Check the file, then delete it. " T_Advice(n = 1))
 }
 T_D(n, path, clash) {
     return "Your API key file holds two different keys for the same provider. The file " path " holds two different keys for " clash
          . ", so it has been left where it is and neither has been moved. Take out the one you do not use."
-         . (n = 0 ? "" : " The other " (n = 1 ? "key" : n " keys") " in it " (n = 1 ? "is" : "are") " now kept on this computer, locked to your Windows sign-in. " T_Advice(n = 1))
+         . (n = 0 ? "" : " The other " (n = 1 ? "key" : n " keys") " in it " (n = 1 ? "is" : "are") " now kept on this computer, encrypted and locked to your Windows sign-in. " T_Advice(n = 1))
 }
 T_E(path, why) => "Your API keys could not be moved to safer storage. They are still kept as readable text in " path
             . " and are still used from there, so nothing changes for now. Supervertaler tries again at its next start. Reason: " why "."

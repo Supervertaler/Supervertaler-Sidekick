@@ -916,7 +916,7 @@ SK_ImportHeld(plainPath, h, result) {
 
     ; Plugin Core's sentences, word for word (its ImportHeld).
     one := (n = 1)
-    kept := (one ? "is" : "are") " now kept on this computer, locked to your Windows sign-in"
+    kept := (one ? "is" : "are") " now kept on this computer, encrypted and locked to your Windows sign-in"
     advice := (n > 0) ? SK_Advice(["shared"], n) : ""
 
     if (clash != "") {
