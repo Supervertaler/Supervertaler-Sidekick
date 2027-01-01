@@ -329,6 +329,7 @@ PR_BuildKeyNotice(said, owner := "") {
     PR_NoticeLink := ""
     for text in said["paragraphs"] {
         box := PR_Notice.Add("Edit", at " w" width " r1 Multi ReadOnly -E0x200 -VScroll -WantReturn -TabStop", text)
+        SendMessage(0xD3, 3, 0, box)                                   ; EM_SETMARGINS: level with the heading and the link
         box.Move(, , , SendMessage(0xBA, 0, 0, box) * lineHeight)      ; EM_GETLINECOUNT
         box.GetPos(, &by, , &bh)
         at := "xm y" (by + bh + 10)
